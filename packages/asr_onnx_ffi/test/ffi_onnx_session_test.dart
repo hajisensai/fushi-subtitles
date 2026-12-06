@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 /// 这组用例要真的 onnxruntime 动态库。
@@ -209,8 +210,20 @@ void main() {
       }
     });
 
-    test('显存预算按未知（null）处理，不冒充 0', () async {
-      expect(await factory.deviceMemoryBudgetBytes(), isNull);
+    test('显存预算：Windows 走 DXGI（硬件适配器给正数），其它平台未知（null），不冒充 0',
+        () async {
+      final int? budget = await factory.deviceMemoryBudgetBytes();
+      if (!Platform.isWindows) {
+        expect(budget, isNull);
+        return;
+      }
+      final GpuDeviceMemory? info = queryGpuDeviceMemory();
+      if (info == null || info.isSoftware) {
+        expect(budget, isNull);
+      } else {
+        expect(budget, info.budget);
+        expect(budget, greaterThan(0));
+      }
     });
   });
 
@@ -219,6 +232,8 @@ void main() {
       final List<String> c = OrtRuntime.resolveLibraryCandidates(
         environment: const <String, String>{'ASR_ONNXRUNTIME_LIB': '/tmp/x.dll'},
         executablePath: '/opt/asr/bin/asr',
+        managedDir: '',
+        hostOs: 'windows',
       );
       expect(c.first, '/tmp/x.dll');
       expect(c[1], contains('bin'));
@@ -229,6 +244,8 @@ void main() {
       final List<String> c = OrtRuntime.resolveLibraryCandidates(
         environment: const <String, String>{},
         executablePath: '/opt/asr/bin/asr',
+        managedDir: '',
+        hostOs: 'windows',
       );
       expect(c, hasLength(2));
     });
@@ -237,8 +254,38 @@ void main() {
       final List<String> c = OrtRuntime.resolveLibraryCandidates(
         environment: const <String, String>{'ASR_ONNXRUNTIME_LIB': '   '},
         executablePath: '/opt/asr/bin/asr',
+        managedDir: '',
+        hostOs: 'windows',
       );
       expect(c, hasLength(2));
+    });
+
+    test('Linux：Flutter bundle 的 lib/ 下按 SONAME 找（宿主 CMake 随包放的位置）', () {
+      final List<String> c = OrtRuntime.resolveLibraryCandidates(
+        environment: const <String, String>{},
+        executablePath: '/opt/fushi/fushi',
+        managedDir: '',
+        hostOs: 'linux',
+      );
+      expect(c, <String>[
+        p.join('/opt/fushi', 'libonnxruntime.so'),
+        p.join('/opt/fushi', 'lib', 'libonnxruntime.so.1'),
+        'libonnxruntime.so',
+      ]);
+    });
+
+    test('Apple：可执行文件同级之后、裸库名之前查本进程符号（静态链接）', () {
+      for (final String os in <String>['macos', 'ios']) {
+        final List<String> c = OrtRuntime.resolveLibraryCandidates(
+          environment: const <String, String>{},
+          executablePath: '/Applications/Fushi.app/Contents/MacOS/Fushi',
+          managedDir: '',
+          hostOs: os,
+        );
+        expect(c, hasLength(3));
+        expect(c[1], OrtRuntime.processSymbolsCandidate);
+        expect(c.last, 'libonnxruntime.dylib');
+      }
     });
   });
 }

@@ -229,7 +229,9 @@ class OrtRuntime {
   static (_UsableOrt?, String?) probeCandidate(String candidate) {
     final DynamicLibrary lib;
     try {
-      lib = DynamicLibrary.open(candidate);
+      lib = candidate == processSymbolsCandidate
+          ? DynamicLibrary.process()
+          : DynamicLibrary.open(candidate);
     } catch (error) {
       return (null, '打不开（$error）');
     }
@@ -281,7 +283,17 @@ class OrtRuntime {
   /// `asrSupportRootResolver` 同一种装配手法。null = 没有托管副本。
   static String? managedRuntimeDir;
 
-  /// 候选序列：显式指定 > 按需下载的托管副本 > 可执行文件同级 > 系统搜索路径。
+  /// 特殊候选：在本进程已经链接进来的符号里找 `OrtGetApiBase`（Apple 的 app 把
+  /// onnxruntime 静态链接进可执行文件，没有单独的 dylib 可开）。
+  static const String processSymbolsCandidate = '<process>';
+
+  /// 候选序列：显式指定 > 按需下载的托管副本 > 可执行文件同级 > 宿主打包布局 >
+  /// 系统搜索路径。
+  ///
+  /// 宿主打包布局按 [hostOs]（默认本机）：
+  /// - linux：Flutter Linux bundle 把动态库放在 `<exe 目录>/lib/`，按 SONAME
+  ///   `libonnxruntime.so.1` 放真文件（宿主 CMake 负责）；
+  /// - macos / ios：本进程符号（[processSymbolsCandidate]）。
   ///
   /// 托管副本排在系统搜索路径前面是有意的：那份是我们按版本下的、判据过了的，
   /// 而裸库名在 Windows 上恒定先撞上 `C:\Windows\System32` 里随系统/驱动装
@@ -290,9 +302,11 @@ class OrtRuntime {
     Map<String, String>? environment,
     String? executablePath,
     String? managedDir,
+    String? hostOs,
   }) {
     final Map<String, String> env = environment ?? Platform.environment;
-    final String bare = defaultLibraryFileName();
+    final String os = hostOs ?? Platform.operatingSystem;
+    final String bare = defaultLibraryFileName(os);
     final String? override = env['ASR_ONNXRUNTIME_LIB'];
     final String exe = executablePath ?? Platform.resolvedExecutable;
     final String? managed = managedDir ?? managedRuntimeDir;
@@ -301,14 +315,17 @@ class OrtRuntime {
       if (managed != null && managed.trim().isNotEmpty)
         p.join(managed.trim(), bare),
       p.join(p.dirname(exe), bare),
+      if (os == 'linux') p.join(p.dirname(exe), 'lib', 'libonnxruntime.so.1'),
+      if (os == 'macos' || os == 'ios') processSymbolsCandidate,
       bare,
     ];
   }
 
-  /// 各平台的裸库名。
-  static String defaultLibraryFileName() {
-    if (Platform.isWindows) return 'onnxruntime.dll';
-    if (Platform.isMacOS) return 'libonnxruntime.dylib';
+  /// 各平台的裸库名（[hostOs] 取 `Platform.operatingSystem` 的写法，默认本机）。
+  static String defaultLibraryFileName([String? hostOs]) {
+    final String os = hostOs ?? Platform.operatingSystem;
+    if (os == 'windows') return 'onnxruntime.dll';
+    if (os == 'macos' || os == 'ios') return 'libonnxruntime.dylib';
     return 'libonnxruntime.so';
   }
 
