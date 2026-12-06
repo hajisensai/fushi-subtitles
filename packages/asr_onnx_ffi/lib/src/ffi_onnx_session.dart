@@ -227,8 +227,9 @@ class FfiOnnxSession implements OnnxSession {
 
   @override
   Future<Map<String, OnnxTensor>> run(Map<String, OnnxTensor> inputs) {
-    if (_closed)
+    if (_closed) {
       return Future<Map<String, OnnxTensor>>.error(StateError('会话已关闭'));
+    }
     final OnnxSessionInputResolver? resolve = _execution.resolveInputs;
     final Map<String, OnnxTensor> resolved;
     try {
@@ -338,8 +339,9 @@ class FfiOnnxSession implements OnnxSession {
           final Pointer<OrtValue> value = outputValues[i];
           if (value == nullptr) continue;
           try {
-            if (readError == null)
+            if (readError == null) {
               out[_outputNames[i]] = _readTensor(api, value);
+            }
           } catch (error, stack) {
             readError = error;
             readStack = stack;

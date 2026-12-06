@@ -201,7 +201,7 @@ class OrtRuntime {
   /// Windows 路径比较不分大小写、不分 `/` `\`；其它平台逐字。
   static bool samePath(String a, String b) {
     if (!Platform.isWindows) return a == b;
-    String norm(String s) => s.replaceAll('/', r'').toLowerCase();
+    String norm(String s) => s.replaceAll('/', r'\').toLowerCase();
     return norm(a) == norm(b);
   }
 

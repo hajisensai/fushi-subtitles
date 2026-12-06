@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart';
 import 'package:test/test.dart';
 

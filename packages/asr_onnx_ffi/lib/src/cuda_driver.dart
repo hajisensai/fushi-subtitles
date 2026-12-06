@@ -174,8 +174,9 @@ abstract final class CudaDriver {
     final _NvCuda? cu = _NvCuda.instance;
     if (cu == null) return 'nvcuda.dll not found';
     final _CuDevicePrimaryCtxReset? reset = cu.primaryCtxReset;
-    if (reset == null)
+    if (reset == null) {
       return 'nvcuda.dll is missing cuDevicePrimaryCtxReset_v2';
+    }
     return using((Arena arena) {
       int rc = cu.init(0);
       if (rc != 0) return cu.describe('cuInit', rc);

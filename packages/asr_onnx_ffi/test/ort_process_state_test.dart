@@ -104,4 +104,18 @@ void main() {
       expect(state.selectedCorePath, isEmpty);
     });
   });
+
+  test('samePath：Windows 不分大小写、不分正反斜杠（selectCore / CUDA 换目录判据）', () {
+    if (Platform.isWindows) {
+      expect(
+          OrtRuntime.samePath(
+              'C:/Ort/DML/onnxruntime.dll', r'c:\ort\dml\ONNXRUNTIME.dll'),
+          isTrue);
+      expect(OrtRuntime.samePath(r'C:\a\b', r'C:\ab'), isFalse);
+      expect(OrtRuntime.samePath('C:/a/b', r'C:\ab'), isFalse);
+    } else {
+      expect(OrtRuntime.samePath('/a/b', '/a/b'), isTrue);
+      expect(OrtRuntime.samePath('/a/b', '/A/b'), isFalse);
+    }
+  });
 }
