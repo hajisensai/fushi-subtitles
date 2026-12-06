@@ -12,7 +12,9 @@ import 'package:ffi/ffi.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_asr_onnx_ffi/src/cuda_plugin_ep.dart';
 import 'package:fushi_asr_onnx_ffi/src/directml_runtime.dart';
+import 'package:fushi_asr_onnx_ffi/src/gpu_adapters.dart';
 import 'package:fushi_asr_onnx_ffi/src/ffi/onnxruntime_bindings.dart';
 import 'package:fushi_asr_onnx_ffi/src/ort_runtime.dart';
 import 'package:fushi_asr_onnx_ffi/src/ffi_onnx_session.dart';
@@ -43,7 +45,7 @@ final class OrtDmlApi extends Struct {
 
 /// 纯 Dart 的 ONNX 会话工厂。
 ///
-/// 与 Flutter 插件后端实现同一个接口，装配点唯一：
+/// CLI / 服务端与 Fushi 桌面端共用的唯一实现，装配点唯一：
 /// `AsrEngineLoader(factory: FfiOnnxSessionFactory())`。
 class FfiOnnxSessionFactory implements OnnxSessionFactory {
   FfiOnnxSessionFactory({
@@ -52,9 +54,13 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
     this.deviceId = 0,
     this.coreMlBasicOptimizations = false,
     this.coreMlRequireStaticInputShapes = true,
+    this.resolveInputs,
   });
 
   final String logName;
+
+  /// 输入名对齐钩子（见 [OnnxSessionInputResolver]）；null = 精确匹配。
+  final OnnxSessionInputResolver? resolveInputs;
 
   /// 显式指定 onnxruntime 动态库（测试 / 特殊部署）；null 走
   /// [OrtRuntime.resolveLibraryCandidates]。
@@ -240,8 +246,10 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
           preferred == OnnxExecutionProvider.directml
               ? DirectMlRuntime.ensureLoaded()
               : null;
+      CudaSessionLease? cudaLease;
       try {
-        _appendProvider(api, options, preferred, coreMlCache: coreMlCache);
+        cudaLease = _appendProvider(runtime, options, preferred,
+            coreMlCache: coreMlCache);
       } on OrtException catch (error) {
         throw _withDirectMlHint(error, dml);
       }
@@ -275,10 +283,26 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
       }
 
       try {
-        return FfiOnnxSession.create(runtime, bytes, options,
-            profiling: profile);
+        return FfiOnnxSession.create(
+          runtime,
+          bytes,
+          options,
+          profiling: profile,
+          execution: FfiSessionExecution(
+            gpu: preferred == OnnxExecutionProvider.directml ||
+                preferred == OnnxExecutionProvider.cuda,
+            // intra-op 线程数为 1 时 ORT 不建线程池，RunAsync 无处可跑。
+            asyncRun: intraOpNumThreads != 1,
+            cudaLease: cudaLease,
+            resolveInputs: resolveInputs,
+          ),
+        );
       } on OrtException catch (error) {
+        cudaLease?.close();
         throw _withDirectMlHint(error, dml);
+      } catch (_) {
+        cudaLease?.close();
+        rethrow;
       }
     } finally {
       if (options != nullptr) {
@@ -297,18 +321,28 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
     return OrtException(error.code, '${error.message}；${dml.describe()}');
   }
 
-  void _appendProvider(Pointer<OrtApi> api, Pointer<OrtSessionOptions> options,
-      OnnxExecutionProvider provider,
+  /// 挂 EP。CUDA 走插件 EP 时返回它在进程计数里占的位（会话关闭时归还）。
+  CudaSessionLease? _appendProvider(OrtRuntime runtime,
+      Pointer<OrtSessionOptions> options, OnnxExecutionProvider provider,
       {String? coreMlCache}) {
+    final Pointer<OrtApi> api = runtime.api;
     switch (provider) {
       case OnnxExecutionProvider.cpu:
-        return; // CPU 是默认 EP，不需要 append。
+        return null; // CPU 是默认 EP，不需要 append。
       case OnnxExecutionProvider.directml:
         _appendDirectMl(api, options);
+        return null;
       case OnnxExecutionProvider.cuda:
+        // 本进程注册了官方 CUDA 插件 EP（随包 CPU core + 下载的插件）就走它；
+        // 否则这份 core 本身得是 GPU 构建，走内建 CUDA EP。
+        if (CudaPluginEp.isRegistered) {
+          return CudaPluginEp.appendToSessionOptions(runtime, options, deviceId);
+        }
         _appendCuda(api, options);
+        return null;
       case OnnxExecutionProvider.coreml:
         _appendCoreMl(api, options, coreMlCache);
+        return null;
     }
   }
 
@@ -451,6 +485,9 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
         };
         if (mapped != null) out.add(mapped);
       }
+      // `GetAvailableProviders` 永远不列插件 EP：注册过 CUDA 插件就补上（被空闲
+      // 回收卸掉期间也算，下次建会话自动重装）。
+      if (CudaPluginEp.isRegistered) out.add(OnnxExecutionProvider.cuda);
       api.ref.ReleaseAvailableProviders.asFunction<
           Pointer<OrtStatus> Function(Pointer<Pointer<Char>>, int)>()(
         list,
@@ -463,22 +500,27 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
     }
   }
 
-  /// GPU 显存预算。
+  /// GPU 显存预算：Windows 走 DXGI `QueryVideoMemoryInfo`（选卡规则见
+  /// `gpu_adapters.dart`：注册了 CUDA 插件时取 N 卡、否则 DirectML 的适配器 0）。
   ///
-  /// **当前一律返回 null（= 未知）**，不是 0、也不是瞎猜一个数。上游那份实现走的
-  /// 是 Windows DXGI 的 `QueryVideoMemoryInfo`（COM 接口），从 dart:ffi 调要手写
-  /// 一串 vtable 调用，还没接。
-  ///
-  /// 返回未知是**安全的一侧**：核心层拿 null 时按保守桶表建静态桶
-  /// （`asr_encoder_buckets.dart`），只是吞吐不如按真实显存开大的那档，不会因为
-  /// 桶太大把显存撑爆。这条降级是显式可观测的，不是静默的。
+  /// 非 Windows、软件适配器（WARP）、查询失败都返回 null（= 未知），不是 0。
+  /// 未知是**安全的一侧**：核心层按保守桶表建静态桶（`asr_encoder_buckets.dart`），
+  /// 只是吞吐不如按真实显存开大的那档。
   @override
   Future<int?> deviceMemoryBudgetBytes() async {
-    developer.log(
-      'FFI 后端暂不查询 GPU 显存预算，按未知处理（静态桶走保守表）',
-      name: logName,
-    );
-    return null;
+    try {
+      final GpuDeviceMemory? info = queryGpuDeviceMemory();
+      final int? budget = info?.budget;
+      if (info == null || info.isSoftware || budget == null || budget <= 0) {
+        developer.log('GPU 显存预算未知（$info），静态桶走保守表', name: logName);
+        return null;
+      }
+      return budget;
+    } catch (error) {
+      developer.log('GPU 显存预算查询失败，按未知处理',
+          name: logName, error: error);
+      return null;
+    }
   }
 }
 

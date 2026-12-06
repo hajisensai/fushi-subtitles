@@ -12,6 +12,8 @@ import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_asr_onnx_ffi/src/ffi/onnxruntime_bindings.dart';
+import 'package:fushi_asr_onnx_ffi/src/ort_process_state.dart';
+import 'package:fushi_asr_onnx_ffi/src/win32.dart';
 
 /// 本包生成绑定所依据的头文件版本对应的 API 版本号。
 ///
@@ -88,10 +90,33 @@ class OrtRuntime {
     rt.api.ref.ReleaseEnv.asFunction<void Function(Pointer<OrtEnv>)>()(rt.env);
   }
 
-  static OrtRuntime _open(String? override) {
-    final List<String> candidates = override != null && override.isNotEmpty
-        ? <String>[override]
-        : resolveLibraryCandidates();
+  /// 本进程绑定 core 的唯一入口。
+  ///
+  /// 候选在进程级锁里定（见 `ort_process_state.dart`）：本进程**已经**有 isolate
+  /// 绑定过时只认那一份——一个进程只能映射一份 onnxruntime，后台 isolate 按自己的
+  /// 候选序列另装一份就是两套 ORT 抢同一块显卡；还没绑定但经 [selectCore] 选过
+  /// core 时只认选中的那份；都没有才走 [override] / [resolveLibraryCandidates]。
+  /// 绑定成功后把路径与版本写回进程状态。
+  static OrtRuntime _open(String? override) =>
+      OrtProcessState.locked((OrtSharedState state) {
+        final String bound = state.boundCorePath;
+        final String selected = state.selectedCorePath;
+        final List<String> candidates = bound.isNotEmpty
+            ? <String>[bound]
+            : selected.isNotEmpty
+                ? <String>[selected]
+                : override != null && override.isNotEmpty
+                    ? <String>[override]
+                    : resolveLibraryCandidates();
+        final OrtRuntime runtime = _bind(candidates);
+        if (bound.isEmpty) {
+          state.boundCorePath = runtime.libraryPath;
+          state.boundVersion = runtime.versionString;
+        }
+        return runtime;
+      });
+
+  static OrtRuntime _bind(List<String> candidates) {
     final List<String> attempted = <String>[];
     final _UsableOrt? picked = selectUsableCandidate<_UsableOrt>(
         candidates, probeCandidate, attempted);
@@ -126,6 +151,58 @@ class OrtRuntime {
       calloc.free(logId);
       calloc.free(envOut);
     }
+  }
+
+  /// 让本进程改用 [path] 处的 onnxruntime（Windows：下载的 DirectML core）而不是
+  /// 随包那份。**必须在本进程任何 isolate 绑定 ORT 之前**调；已绑定后只有同一路径
+  /// 回 ok，换 core 要重启进程。
+  ///
+  /// 先按 `LOAD_WITH_ALTERED_SEARCH_PATH` 把它装进进程——它旁边的 `DirectML.dll`
+  /// 等依赖从它自己的目录解析，而不是从可执行文件目录——再验 `GetApi`
+  /// 版本，最后写进进程状态，之后每个 isolate 的 [instance] 都只绑它。
+  /// 非 Windows 回 [OrtCoreSelection.unsupported]（那些平台各只有一份 core）。
+  static OrtCoreSelection selectCore(String path) {
+    if (!Platform.isWindows) return const OrtCoreSelection.unsupported();
+    return OrtProcessState.locked((OrtSharedState state) {
+      final String bound = state.boundCorePath;
+      if (bound.isNotEmpty) {
+        if (samePath(bound, path)) return const OrtCoreSelection(ok: true);
+        return OrtCoreSelection(
+          ok: false,
+          error: 'ONNX Runtime 已经加载（${state.boundVersion}，$bound）；'
+              '换 core 要重启进程',
+        );
+      }
+      final Kernel32 k = Kernel32.instance;
+      if (k.loadLibrary(path, kLoadWithAlteredSearchPath) == null) {
+        return OrtCoreSelection(
+          ok: false,
+          error: 'LoadLibrary 失败：$path（GetLastError=${k.getLastError()}）',
+        );
+      }
+      final (_UsableOrt? usable, String? failure) = probeCandidate(path);
+      if (usable == null) {
+        return OrtCoreSelection(ok: false, error: '$path：$failure');
+      }
+      state.selectedCorePath = path;
+      return const OrtCoreSelection(ok: true);
+    });
+  }
+
+  /// 本进程用哪份 onnxruntime（**不**触发绑定，任何 isolate 问都一样）。
+  static OrtRuntimeInfo runtimeInfo() =>
+      OrtProcessState.locked((OrtSharedState state) => OrtRuntimeInfo(
+            loaded: state.boundCorePath.isNotEmpty,
+            version: state.boundVersion,
+            boundPath: state.boundCorePath,
+            selectedPath: state.selectedCorePath,
+          ));
+
+  /// Windows 路径比较不分大小写、不分 `/` `\`；其它平台逐字。
+  static bool samePath(String a, String b) {
+    if (!Platform.isWindows) return a == b;
+    String norm(String s) => s.replaceAll('/', r'').toLowerCase();
+    return norm(a) == norm(b);
   }
 
   /// 在候选里挑第一个**真能用**的，每个失败候选的原因逐条记进 [failures]。
@@ -242,6 +319,48 @@ class OrtRuntime {
         base.ref.GetVersionString.asFunction<Pointer<Char> Function()>()();
     return v == nullptr ? 'unknown' : readNativeCString(v);
   }
+}
+
+/// [OrtRuntime.selectCore] 的结果。
+class OrtCoreSelection {
+  const OrtCoreSelection({required this.ok, this.error});
+
+  /// 平台没有 core 选择（非 Windows）时的结果。
+  const OrtCoreSelection.unsupported()
+      : ok = false,
+        error = 'ONNX Runtime core selection is not supported on this platform';
+
+  final bool ok;
+  final String? error;
+
+  @override
+  String toString() => 'OrtCoreSelection(ok=$ok, error=$error)';
+}
+
+/// 本进程绑定的 onnxruntime（[OrtRuntime.runtimeInfo]）。
+class OrtRuntimeInfo {
+  const OrtRuntimeInfo({
+    required this.loaded,
+    required this.version,
+    required this.boundPath,
+    required this.selectedPath,
+  });
+
+  /// 本进程是否已经绑定 ORT（绑定后换 core 只能重启）。
+  final bool loaded;
+
+  /// 已绑定 core 的版本串；未绑定时空串。
+  final String version;
+
+  /// 已绑定 core 的库路径（按候选写法记录）；未绑定时空串。
+  final String boundPath;
+
+  /// 经 [OrtRuntime.selectCore] 选中的 core 路径；空串 = 没选（用随包那份）。
+  final String selectedPath;
+
+  @override
+  String toString() => 'OrtRuntimeInfo(loaded=$loaded, version=$version, '
+      'bound=$boundPath, selected=$selectedPath)';
 }
 
 /// 检查 ORT 调用的返回状态；非空即失败，读出码与消息后**必须** release。
