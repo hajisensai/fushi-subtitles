@@ -792,9 +792,8 @@ class AsrEngineLoader {
       }
       // 静态 shape 桶只给**真的实现了 free-dimension override 的后端**。判据是
       // 白名单不是黑名单（`!= cpu` 会在别处开新 EP 时自动把桶发给它）：
-      // `freeDimensionOverrides` 只有 vendored flutter_onnxruntime 的 Windows
-      // 插件读，别的平台插件收到这个 key 直接忽略（third_party/
-      // flutter_onnxruntime/PATCHES.md delta #8）。一旦按 BUG-1613 把 CoreML
+      // `freeDimensionOverrides` 只有 FFI 后端（`asr_onnx_ffi`，桌面 / 服务端）
+      // 实现，移动端的插件后端收到这个参数直接忽略。一旦按 BUG-1613 把 CoreML
       // 打开，黑名单写法会让 Apple 端拿到一个「桶建得成、run 也不失败（动态
       // shape 收得下静态形状）、零收益、且永远不触发回退」的池子：多占两份
       // 编码器权重、x 白 pad 到桶的 T、VAD 还被砍到 10 s。

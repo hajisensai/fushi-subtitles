@@ -209,15 +209,20 @@ class _WindowsSharedState implements OrtSharedState {
     final int pid = k.getCurrentProcessId();
     final String base = 'Local\\fushi-asr-onnx-ffi-v$_kLayoutVersion-$pid';
     return using((Arena arena) {
-      final Pointer<Void> mutex =
-          k.createMutexW(nullptr, 0, '$base-lock'.toNativeUtf16(allocator: arena));
+      final Pointer<Void> mutex = k.createMutexW(
+          nullptr, 0, '$base-lock'.toNativeUtf16(allocator: arena));
       if (mutex == nullptr) {
         throw StateError('CreateMutexW($base-lock) 失败'
             '（GetLastError=${k.getLastError()}）');
       }
       final int size = sizeOf<_Block>();
-      final Pointer<Void> mapping = k.createFileMappingW(kInvalidHandleValue,
-          nullptr, kPageReadWrite, 0, size, '$base-state'.toNativeUtf16(allocator: arena));
+      final Pointer<Void> mapping = k.createFileMappingW(
+          kInvalidHandleValue,
+          nullptr,
+          kPageReadWrite,
+          0,
+          size,
+          '$base-state'.toNativeUtf16(allocator: arena));
       if (mapping == nullptr) {
         throw StateError('CreateFileMappingW($base-state) 失败'
             '（GetLastError=${k.getLastError()}）');
@@ -273,8 +278,8 @@ class _WindowsSharedState implements OrtSharedState {
   static void _writeWide(Array<Uint16> a, String value) {
     final List<int> units = value.codeUnits;
     if (units.length >= _kPathChars) {
-      throw ArgumentError.value(value, 'value',
-          '路径超过 ${_kPathChars - 1} 个 UTF-16 单元，进程状态放不下');
+      throw ArgumentError.value(
+          value, 'value', '路径超过 ${_kPathChars - 1} 个 UTF-16 单元，进程状态放不下');
     }
     for (int i = 0; i < units.length; i++) {
       a[i] = units[i];
@@ -307,7 +312,8 @@ class _WindowsSharedState implements OrtSharedState {
   set boundVersion(String value) {
     final Uint8List ascii = Uint8List.fromList(
         value.codeUnits.map((int c) => c < 0x80 ? c : 0x3F).toList());
-    final int n = ascii.length < _kVersionBytes ? ascii.length : _kVersionBytes - 1;
+    final int n =
+        ascii.length < _kVersionBytes ? ascii.length : _kVersionBytes - 1;
     for (int i = 0; i < n; i++) {
       _b.boundVersion[i] = ascii[i];
     }

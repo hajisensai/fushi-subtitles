@@ -35,7 +35,8 @@ void main() {
     setUp(() => factory = FfiOnnxSessionFactory());
 
     test('装得上运行时，版本可读', () {
-      expect(OrtRuntime.instance().versionString, matches(RegExp(r'^\d+\.\d+')));
+      expect(
+          OrtRuntime.instance().versionString, matches(RegExp(r'^\d+\.\d+')));
     });
 
     test('会话报出模型声明的输入 / 输出名与形状（符号维为 -1）', () async {
@@ -70,8 +71,8 @@ void main() {
       );
       addTearDown(s.close);
       final Map<String, OnnxTensor> out = await s.run(<String, OnnxTensor>{
-        'y': OnnxTensor.int64(Int64List.fromList(<int>[0, 1, 1, 0]),
-            <int>[2, 2]),
+        'y': OnnxTensor.int64(
+            Int64List.fromList(<int>[0, 1, 1, 0]), <int>[2, 2]),
       });
       final OnnxTensor decoderOut = out['decoder_out']!;
       expect(decoderOut.type, OnnxTensorType.float32);
@@ -210,8 +211,7 @@ void main() {
       }
     });
 
-    test('显存预算：Windows 走 DXGI（硬件适配器给正数），其它平台未知（null），不冒充 0',
-        () async {
+    test('显存预算：Windows 走 DXGI（硬件适配器给正数），其它平台未知（null），不冒充 0', () async {
       final int? budget = await factory.deviceMemoryBudgetBytes();
       if (!Platform.isWindows) {
         expect(budget, isNull);
@@ -230,7 +230,9 @@ void main() {
   group('库路径解析', () {
     test('顺序：环境变量 > 可执行文件同级 > 裸库名', () {
       final List<String> c = OrtRuntime.resolveLibraryCandidates(
-        environment: const <String, String>{'ASR_ONNXRUNTIME_LIB': '/tmp/x.dll'},
+        environment: const <String, String>{
+          'ASR_ONNXRUNTIME_LIB': '/tmp/x.dll'
+        },
         executablePath: '/opt/asr/bin/asr',
         managedDir: '',
         hostOs: 'windows',

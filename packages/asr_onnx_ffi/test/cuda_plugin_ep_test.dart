@@ -101,7 +101,8 @@ void main() {
     // 真注册要下载好的官方 CUDA 插件目录（约 0.9 GB）：设
     // ASR_CUDA_PLUGIN_DIR 指向它才跑。
     final String? pluginDir = Platform.environment['ASR_CUDA_PLUGIN_DIR'];
-    test('真注册：设备数 > 0、availableAcceleratedProviders 含 cuda、'
+    test(
+        '真注册：设备数 > 0、availableAcceleratedProviders 含 cuda、'
         '会话占位 → 关会话 → release 卸库并重置上下文、再建会话自动重装', () async {
       final CudaRegistration reg = CudaPluginEp.register(pluginDir!);
       expect(reg.ok, isTrue, reason: '${reg.error}');

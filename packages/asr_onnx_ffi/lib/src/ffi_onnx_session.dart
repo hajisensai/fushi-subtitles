@@ -93,12 +93,12 @@ class FfiOnnxSession implements OnnxSession {
         api,
         api.ref.CreateSessionFromArray.asFunction<
             Pointer<OrtStatus> Function(
-          Pointer<OrtEnv>,
-          Pointer<Void>,
-          int,
-          Pointer<OrtSessionOptions>,
-          Pointer<Pointer<OrtSession>>,
-        )>()(
+              Pointer<OrtEnv>,
+              Pointer<Void>,
+              int,
+              Pointer<OrtSessionOptions>,
+              Pointer<Pointer<OrtSession>>,
+            )>()(
           runtime.env,
           buffer.cast<Void>(),
           modelBytes.length,
@@ -179,9 +179,8 @@ class FfiOnnxSession implements OnnxSession {
             checkOrtStatus(
               api,
               api.ref.CastTypeInfoToTensorInfo.asFunction<
-                  Pointer<OrtStatus> Function(
-                      Pointer<OrtTypeInfo>,
-                      Pointer<Pointer<OrtTensorTypeAndShapeInfo>>)>()(
+                      Pointer<OrtStatus> Function(Pointer<OrtTypeInfo>,
+                          Pointer<Pointer<OrtTensorTypeAndShapeInfo>>)>()(
                   info, shapeOut),
             );
             final Pointer<OrtTensorTypeAndShapeInfo> shape = shapeOut.value;
@@ -228,7 +227,8 @@ class FfiOnnxSession implements OnnxSession {
 
   @override
   Future<Map<String, OnnxTensor>> run(Map<String, OnnxTensor> inputs) {
-    if (_closed) return Future<Map<String, OnnxTensor>>.error(StateError('会话已关闭'));
+    if (_closed)
+      return Future<Map<String, OnnxTensor>>.error(StateError('会话已关闭'));
     final OnnxSessionInputResolver? resolve = _execution.resolveInputs;
     final Map<String, OnnxTensor> resolved;
     try {
@@ -239,8 +239,7 @@ class FfiOnnxSession implements OnnxSession {
     _inFlight++;
     final Completer<Map<String, OnnxTensor>> done =
         Completer<Map<String, OnnxTensor>>();
-    final Future<void> previous =
-        _execution.gpu ? _gpuQueueTail : _queueTail;
+    final Future<void> previous = _execution.gpu ? _gpuQueueTail : _queueTail;
     final Future<void> tail = done.future.then<void>((_) {}, onError: (_) {});
     if (_execution.gpu) {
       _gpuQueueTail = tail;
@@ -311,15 +310,15 @@ class FfiOnnxSession implements OnnxSession {
             api,
             api.ref.Run.asFunction<
                 Pointer<OrtStatus> Function(
-              Pointer<OrtSession>,
-              Pointer<OrtRunOptions>,
-              Pointer<Pointer<Char>>,
-              Pointer<Pointer<OrtValue>>,
-              int,
-              Pointer<Pointer<Char>>,
-              int,
-              Pointer<Pointer<OrtValue>>,
-            )>()(
+                  Pointer<OrtSession>,
+                  Pointer<OrtRunOptions>,
+                  Pointer<Pointer<Char>>,
+                  Pointer<Pointer<OrtValue>>,
+                  int,
+                  Pointer<Pointer<Char>>,
+                  int,
+                  Pointer<Pointer<OrtValue>>,
+                )>()(
               _session,
               nullptr,
               inputNamePtrs,
@@ -339,7 +338,8 @@ class FfiOnnxSession implements OnnxSession {
           final Pointer<OrtValue> value = outputValues[i];
           if (value == nullptr) continue;
           try {
-            if (readError == null) out[_outputNames[i]] = _readTensor(api, value);
+            if (readError == null)
+              out[_outputNames[i]] = _readTensor(api, value);
           } catch (error, stack) {
             readError = error;
             readStack = stack;
@@ -492,12 +492,12 @@ class FfiOnnxSession implements OnnxSession {
             api,
             inputs
                 ? api.ref.SessionGetInputName.asFunction<
-                    Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
-                        Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
+                        Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
+                            Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
                     session, i, allocator, nameOut)
                 : api.ref.SessionGetOutputName.asFunction<
-                    Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
-                        Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
+                        Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
+                            Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
                     session, i, allocator, nameOut),
           );
           names.add(nameOut.value.cast<Utf8>().toDartString());
@@ -559,14 +559,14 @@ class FfiOnnxSession implements OnnxSession {
       api,
       api.ref.CreateTensorWithDataAsOrtValue.asFunction<
           Pointer<OrtStatus> Function(
-        Pointer<OrtMemoryInfo>,
-        Pointer<Void>,
-        int,
-        Pointer<Int64>,
-        int,
-        int,
-        Pointer<Pointer<OrtValue>>,
-      )>()(
+            Pointer<OrtMemoryInfo>,
+            Pointer<Void>,
+            int,
+            Pointer<Int64>,
+            int,
+            int,
+            Pointer<Pointer<OrtValue>>,
+          )>()(
         arena.cpuMemoryInfo(api),
         data,
         byteLength,
@@ -598,8 +598,7 @@ class FfiOnnxSession implements OnnxSession {
           checkOrtStatus(
             api,
             api.ref.GetDimensionsCount.asFunction<
-                Pointer<OrtStatus> Function(
-                    Pointer<OrtTensorTypeAndShapeInfo>,
+                Pointer<OrtStatus> Function(Pointer<OrtTensorTypeAndShapeInfo>,
                     Pointer<Size>)>()(info, dimCountOut),
           );
           final int dimCount = dimCountOut.value;
@@ -636,9 +635,8 @@ class FfiOnnxSession implements OnnxSession {
               checkOrtStatus(
                 api,
                 api.ref.GetTensorMutableData.asFunction<
-                    Pointer<OrtStatus> Function(
-                        Pointer<OrtValue>, Pointer<Pointer<Void>>)>()(
-                    value, dataOut),
+                    Pointer<OrtStatus> Function(Pointer<OrtValue>,
+                        Pointer<Pointer<Void>>)>()(value, dataOut),
               );
               return _copyOut(typeOut.value, dataOut.value, count, shape);
             } finally {
@@ -671,8 +669,7 @@ class FfiOnnxSession implements OnnxSession {
     int count,
     List<int> shape,
   ) {
-    const int kFloat =
-        1; // ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
+    const int kFloat = 1; // ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
     const int kInt32 = 6;
     const int kInt64 = 7;
     switch (elementType) {
@@ -776,16 +773,17 @@ class _RunArena {
     final Pointer<OrtMemoryInfo>? existing = _memoryInfo;
     if (existing != null) return existing;
     _api = api;
-    final Pointer<Pointer<OrtMemoryInfo>> out = calloc<Pointer<OrtMemoryInfo>>();
+    final Pointer<Pointer<OrtMemoryInfo>> out =
+        calloc<Pointer<OrtMemoryInfo>>();
     try {
       checkOrtStatus(
         api,
         api.ref.CreateCpuMemoryInfo.asFunction<
             Pointer<OrtStatus> Function(
-          int,
-          int,
-          Pointer<Pointer<OrtMemoryInfo>>,
-        )>()(
+              int,
+              int,
+              Pointer<Pointer<OrtMemoryInfo>>,
+            )>()(
           OrtAllocatorType.OrtArenaAllocator.value,
           OrtMemType.OrtMemTypeDefault.value,
           out,

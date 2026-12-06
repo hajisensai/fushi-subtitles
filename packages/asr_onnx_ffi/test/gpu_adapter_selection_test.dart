@@ -59,8 +59,7 @@ void main() {
         pickGpuMemoryAdapter(hybrid, cudaActive: true, cudaLuid: 0x99);
     expect(m!.adapter.index, 1);
     expect(m.selection, GpuAdapterSelection.cudaVendor);
-    expect(
-        pickGpuMemoryAdapter(hybrid, cudaActive: true)!.selection,
+    expect(pickGpuMemoryAdapter(hybrid, cudaActive: true)!.selection,
         GpuAdapterSelection.cudaVendor);
   });
 

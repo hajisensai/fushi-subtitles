@@ -43,7 +43,8 @@ class CudaDevice {
   int get smVersion => computeMajor * 10 + computeMinor;
 
   @override
-  String toString() => 'CudaDevice($index, $name, sm_$computeMajor$computeMinor, '
+  String toString() =>
+      'CudaDevice($index, $name, sm_$computeMajor$computeMinor, '
       '${totalMemBytes ~/ (1024 * 1024)} MiB)';
 }
 
@@ -121,9 +122,10 @@ abstract final class CudaDriver {
         }
         final int device = outInt.value;
         name.asTypedList(256).fillRange(0, 256, 0);
-        final String deviceName = cu.deviceGetName(name.cast(), 255, device) == 0
-            ? _cString(name, 256)
-            : '';
+        final String deviceName =
+            cu.deviceGetName(name.cast(), 255, device) == 0
+                ? _cString(name, 256)
+                : '';
         major.value = 0;
         minor.value = 0;
         cu.deviceGetAttribute(major, _kCuAttrComputeCapabilityMajor, device);
@@ -172,7 +174,8 @@ abstract final class CudaDriver {
     final _NvCuda? cu = _NvCuda.instance;
     if (cu == null) return 'nvcuda.dll not found';
     final _CuDevicePrimaryCtxReset? reset = cu.primaryCtxReset;
-    if (reset == null) return 'nvcuda.dll is missing cuDevicePrimaryCtxReset_v2';
+    if (reset == null)
+      return 'nvcuda.dll is missing cuDevicePrimaryCtxReset_v2';
     return using((Arena arena) {
       int rc = cu.init(0);
       if (rc != 0) return cu.describe('cuInit', rc);

@@ -336,7 +336,8 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
         // 本进程注册了官方 CUDA 插件 EP（随包 CPU core + 下载的插件）就走它；
         // 否则这份 core 本身得是 GPU 构建，走内建 CUDA EP。
         if (CudaPluginEp.isRegistered) {
-          return CudaPluginEp.appendToSessionOptions(runtime, options, deviceId);
+          return CudaPluginEp.appendToSessionOptions(
+              runtime, options, deviceId);
         }
         _appendCuda(api, options);
         return null;
@@ -517,8 +518,7 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
       }
       return budget;
     } catch (error) {
-      developer.log('GPU 显存预算查询失败，按未知处理',
-          name: logName, error: error);
+      developer.log('GPU 显存预算查询失败，按未知处理', name: logName, error: error);
       return null;
     }
   }

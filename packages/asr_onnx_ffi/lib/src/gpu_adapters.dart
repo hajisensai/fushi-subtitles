@@ -129,7 +129,9 @@ GpuDeviceMemory? pickGpuMemoryAdapter(
       }
     }
     for (final GpuAdapterInfo a in adapters) {
-      if (a.vendorId == kNvidiaPciVendorId && !a.isSoftware && a.budget != null) {
+      if (a.vendorId == kNvidiaPciVendorId &&
+          !a.isSoftware &&
+          a.budget != null) {
         return answer(a, GpuAdapterSelection.cudaVendor);
       }
     }
@@ -276,9 +278,8 @@ class _Dxgi {
         try {
           final int Function(Pointer<Void>, int, Pointer<Pointer<Void>>)
               enumAdapters1 = _vtable<
-                      _HResult Function(
-                          Pointer<Void>, Uint32, Pointer<Pointer<Void>>)>(
-                  factory, 12)
+                      _HResult Function(Pointer<Void>, Uint32,
+                          Pointer<Pointer<Void>>)>(factory, 12)
                   .asFunction();
           for (int index = 0;; index++) {
             final Pointer<Pointer<Void>> adapterOut = arena<Pointer<Void>>();
@@ -303,12 +304,16 @@ class _Dxgi {
         return out;
       });
 
-  GpuAdapterInfo? _describe(Arena arena, Pointer<Pointer<Pointer<Void>>> adapter,
-      int index, Pointer<_Guid> iidAdapter3) {
+  GpuAdapterInfo? _describe(
+      Arena arena,
+      Pointer<Pointer<Pointer<Void>>> adapter,
+      int index,
+      Pointer<_Guid> iidAdapter3) {
     final Pointer<_AdapterDesc1> desc = arena<_AdapterDesc1>();
-    final int hr = _vtable<_HResult Function(Pointer<Void>, Pointer<_AdapterDesc1>)>(
-            adapter, 10)
-        .asFunction<int Function(Pointer<Void>, Pointer<_AdapterDesc1>)>()(
+    final int hr =
+        _vtable<_HResult Function(Pointer<Void>, Pointer<_AdapterDesc1>)>(
+                adapter, 10)
+            .asFunction<int Function(Pointer<Void>, Pointer<_AdapterDesc1>)>()(
       adapter.cast<Void>(),
       desc,
     );
@@ -324,24 +329,25 @@ class _Dxgi {
     int? usage;
     final Pointer<Pointer<Void>> adapter3Out = arena<Pointer<Void>>();
     final int qi = _vtable<
-            _HResult Function(
-                Pointer<Void>, Pointer<_Guid>, Pointer<Pointer<Void>>)>(adapter, 0)
-        .asFunction<
-            int Function(Pointer<Void>, Pointer<_Guid>,
-                Pointer<Pointer<Void>>)>()(adapter.cast<Void>(), iidAdapter3,
-        adapter3Out);
+                _HResult Function(Pointer<Void>, Pointer<_Guid>,
+                    Pointer<Pointer<Void>>)>(adapter, 0)
+            .asFunction<
+                int Function(
+                    Pointer<Void>, Pointer<_Guid>, Pointer<Pointer<Void>>)>()(
+        adapter.cast<Void>(), iidAdapter3, adapter3Out);
     if (qi >= 0 && adapter3Out.value != nullptr) {
       final Pointer<Pointer<Pointer<Void>>> adapter3 =
           adapter3Out.value.cast<Pointer<Pointer<Void>>>();
       try {
-        final Pointer<_QueryVideoMemoryInfo> mem = arena<_QueryVideoMemoryInfo>();
+        final Pointer<_QueryVideoMemoryInfo> mem =
+            arena<_QueryVideoMemoryInfo>();
         // NodeIndex 0，DXGI_MEMORY_SEGMENT_GROUP_LOCAL = 0。
         final int q = _vtable<
                 _HResult Function(Pointer<Void>, Uint32, Int32,
                     Pointer<_QueryVideoMemoryInfo>)>(adapter3, 14)
             .asFunction<
-                int Function(Pointer<Void>, int, int,
-                    Pointer<_QueryVideoMemoryInfo>)>()(
+                int Function(
+                    Pointer<Void>, int, int, Pointer<_QueryVideoMemoryInfo>)>()(
           adapter3.cast<Void>(),
           0,
           0,

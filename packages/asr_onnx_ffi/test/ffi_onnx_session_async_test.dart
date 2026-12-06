@@ -108,7 +108,8 @@ void main() {
       addTearDown(s.close);
       await expectLater(
           s.run(<String, OnnxTensor>{
-            'y': OnnxTensor.int64(Int64List.fromList(<int>[0, 1, 2]), <int>[1, 3]),
+            'y': OnnxTensor.int64(
+                Int64List.fromList(<int>[0, 1, 2]), <int>[1, 3]),
           }),
           throwsA(isA<OrtException>()));
       expect((await s.run(_input(<int>[0, 1])))['decoder_out'], isNotNull);

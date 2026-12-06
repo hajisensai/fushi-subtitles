@@ -57,16 +57,17 @@ final class Kernel32 {
         releaseMutex = lib.lookupFunction<Int32 Function(Pointer<Void>),
             int Function(Pointer<Void>)>('ReleaseMutex'),
         createFileMappingW = lib.lookupFunction<
-            Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Uint32,
-                Uint32, Uint32, Pointer<Utf16>),
+            Pointer<Void> Function(Pointer<Void>, Pointer<Void>, Uint32, Uint32,
+                Uint32, Pointer<Utf16>),
             Pointer<Void> Function(Pointer<Void>, Pointer<Void>, int, int, int,
                 Pointer<Utf16>)>('CreateFileMappingW'),
         mapViewOfFile = lib.lookupFunction<
             Pointer<Void> Function(Pointer<Void>, Uint32, Uint32, Uint32, Size),
             Pointer<Void> Function(
                 Pointer<Void>, int, int, int, int)>('MapViewOfFile'),
-        getCurrentProcessId = lib.lookupFunction<Uint32 Function(),
-            int Function()>('GetCurrentProcessId'),
+        getCurrentProcessId =
+            lib.lookupFunction<Uint32 Function(), int Function()>(
+                'GetCurrentProcessId'),
         getLastError = lib
             .lookupFunction<Uint32 Function(), int Function()>('GetLastError');
 
@@ -97,8 +98,8 @@ final class Kernel32 {
   /// 装载 [path]（[flags] 见 `kLoad*`）；失败返回 null。模块留在进程里不释放
   /// ——调用方要的正是「先装进进程，之后按名字找到的就是它」。
   Pointer<Void>? loadLibrary(String path, int flags) => using((Arena arena) {
-        final Pointer<Void> handle =
-            loadLibraryExW(path.toNativeUtf16(allocator: arena), nullptr, flags);
+        final Pointer<Void> handle = loadLibraryExW(
+            path.toNativeUtf16(allocator: arena), nullptr, flags);
         return handle == nullptr ? null : handle;
       });
 

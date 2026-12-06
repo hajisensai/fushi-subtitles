@@ -19,8 +19,8 @@ int _readGenerationFromOtherIsolate(void _) =>
     OrtProcessState.locked((OrtSharedState s) => s.cudaGeneration);
 
 void main() {
-  group('Windows 进程级共享', skip: Platform.isWindows ? null : '只有 Windows 有多份 core',
-      () {
+  group('Windows 进程级共享',
+      skip: Platform.isWindows ? null : '只有 Windows 有多份 core', () {
     test('别的 isolate 写的值，本 isolate 读得到；反之亦然', () async {
       final int before = OrtProcessState.snapshot().cudaGeneration;
       final String original = OrtProcessState.snapshot().cudaDir;

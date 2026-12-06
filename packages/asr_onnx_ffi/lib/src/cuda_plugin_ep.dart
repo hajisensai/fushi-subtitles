@@ -121,7 +121,8 @@ class CudaSessionLease {
 /// 进程级 CUDA 插件 EP。
 abstract final class CudaPluginEp {
   /// 本进程是否注册成功过（插件此刻可能已被空闲回收卸掉，下次用时自动重装）。
-  static bool get isRegistered => Platform.isWindows &&
+  static bool get isRegistered =>
+      Platform.isWindows &&
       OrtProcessState.locked((OrtSharedState s) => s.cudaRegistered);
 
   /// 把 [dir] 下的插件库（及同目录的 cuBLAS / cuDNN）注册进本进程。
@@ -240,7 +241,8 @@ abstract final class CudaPluginEp {
 
   /// 空闲回收延迟（[kCudaIdleReleaseEnv]；null = 永不）。
   static Duration? idleReleaseDelay([Map<String, String>? environment]) {
-    final String? raw = (environment ?? Platform.environment)[kCudaIdleReleaseEnv];
+    final String? raw =
+        (environment ?? Platform.environment)[kCudaIdleReleaseEnv];
     if (raw == null || raw.trim().isEmpty) return kCudaIdleReleaseDefault;
     final int? ms = int.tryParse(raw.trim());
     if (ms == null || ms < 0) return kCudaIdleReleaseDefault;
@@ -278,7 +280,8 @@ abstract final class CudaPluginEp {
     Isolate.spawn<int>(_idleWatcherMain, idle!.inMilliseconds,
             debugName: 'asr-onnx-cuda-idle-release')
         .then<void>((Isolate _) {}, onError: (Object _) {
-      OrtProcessState.locked((OrtSharedState s) => s.idleWatcherRunning = false);
+      OrtProcessState.locked(
+          (OrtSharedState s) => s.idleWatcherRunning = false);
     });
   }
 
@@ -407,7 +410,9 @@ abstract final class CudaPluginEp {
       checkOrtStatus(api, status);
       return null;
     } on OrtException catch (error) {
-      return error.message.isEmpty ? 'unknown ONNX Runtime error' : error.message;
+      return error.message.isEmpty
+          ? 'unknown ONNX Runtime error'
+          : error.message;
     }
   }
 
