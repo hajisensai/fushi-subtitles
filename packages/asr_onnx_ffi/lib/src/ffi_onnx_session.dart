@@ -1,6 +1,7 @@
 /// `OnnxSession` 的 dart:ffi 实现。
 library;
 
+import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
@@ -8,10 +9,56 @@ import 'dart:typed_data';
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:ffi/ffi.dart';
 
+import 'package:fushi_asr_onnx_ffi/src/cuda_plugin_ep.dart';
 import 'package:fushi_asr_onnx_ffi/src/ffi/onnxruntime_bindings.dart';
 import 'package:fushi_asr_onnx_ffi/src/ort_runtime.dart';
 
+/// 把算法层的语义输入名对齐到会话元数据里真实输入名的钩子。
+///
+/// 不传时输入名**精确匹配**（ASR：sherpa-onnx 导出的 IO 名已在 `asr_types.dart`
+/// 集中核实，不需要也不该猜）。OCR 传自己的对齐函数：manga-ocr 不同导出版本用过
+/// `pixel_values` / `images` 等名字，单输入模型按元数据对齐——那是 OCR 特有的兼容层，
+/// 由宿主注入，本层只提供挂点。
+typedef OnnxSessionInputResolver = Map<String, OnnxTensor> Function(
+  Map<String, OnnxTensor> inputs,
+  List<String> sessionInputNames,
+);
+
+/// 一个会话的执行方式（建会话时由工厂定）。
+class FfiSessionExecution {
+  const FfiSessionExecution({
+    this.gpu = false,
+    this.asyncRun = true,
+    this.cudaLease,
+    this.resolveInputs,
+  });
+
+  /// 会话首选的是 GPU EP（DirectML / CUDA）：本 isolate 的 GPU 会话共用一条执行
+  /// 队列（逐个 Run），CPU 会话各自一条。
+  final bool gpu;
+
+  /// 用 `RunAsync` 把 Run 放到 ORT 的 intra-op 线程池上、不占 Dart 线程。会话
+  /// 没有 intra-op 线程池（`intraOpNumThreads == 1`）时只能同步跑。
+  final bool asyncRun;
+
+  /// CUDA 插件会话在进程计数里占的位，会话关闭时归还（见 `cuda_plugin_ep.dart`）。
+  final CudaSessionLease? cudaLease;
+
+  final OnnxSessionInputResolver? resolveInputs;
+}
+
 /// 一次 ORT 会话。
+///
+/// ## 执行：不占 Dart 线程
+///
+/// Run 走 `RunAsync`（ORT 的 intra-op 线程池里执行，完成后经
+/// `NativeCallable.listener` 回到本 isolate），所以同一 isolate 里 GPU 编码器在跑
+/// 的同时，CPU 的贪心解码 / 另一个会话照样能跑——转录流水线（GPU 编码 ‖ CPU 搜索）
+/// 靠的就是这份重叠（Flutter 插件后端时代实测 30 分钟英语 8.0–8.9 s → 6.1–6.6 s）。
+/// 排队规则与那时一致：本 isolate 的 GPU 会话共用一条队列（DirectML 不在两个线程
+/// 上并发 Run），每个 CPU 会话一条自己的队列（各会话之间并发、自身 FIFO）。没有
+/// intra-op 线程池的会话（`intraOpNumThreads == 1`）只能同步 Run，那种会话本来就
+/// 是逐帧小图（VAD），同步更省。
 ///
 /// 与插件后端的两点行为差异，都是**更接近真相**的方向：
 /// - 输出按 ORT 报的元素类型原样返回（float32 / int64 / int32），不再一律读成
@@ -20,7 +67,8 @@ import 'package:fushi_asr_onnx_ffi/src/ort_runtime.dart';
 ///   拷贝也不拥有 `p_data`），省掉 method channel 的两次序列化。
 class FfiOnnxSession implements OnnxSession {
   FfiOnnxSession._(this._runtime, this._session, this._inputNames,
-      this._outputNames, this._allocator, this._profiling);
+      this._outputNames, this._allocator, this._profiling, this._execution)
+      : _asyncRun = _execution.asyncRun;
 
   /// 用模型字节建会话。
   ///
@@ -33,7 +81,8 @@ class FfiOnnxSession implements OnnxSession {
   /// 建会话本来就要把它读进内存，这一次拷贝在总量里是零头。
   static FfiOnnxSession create(OrtRuntime runtime, Uint8List modelBytes,
       Pointer<OrtSessionOptions> options,
-      {bool profiling = false}) {
+      {bool profiling = false,
+      FfiSessionExecution execution = const FfiSessionExecution()}) {
     final Pointer<OrtApi> api = runtime.api;
     final Pointer<Uint8> buffer = calloc<Uint8>(modelBytes.length);
     final Pointer<Pointer<OrtSession>> sessionOut =
@@ -44,12 +93,12 @@ class FfiOnnxSession implements OnnxSession {
         api,
         api.ref.CreateSessionFromArray.asFunction<
             Pointer<OrtStatus> Function(
-          Pointer<OrtEnv>,
-          Pointer<Void>,
-          int,
-          Pointer<OrtSessionOptions>,
-          Pointer<Pointer<OrtSession>>,
-        )>()(
+              Pointer<OrtEnv>,
+              Pointer<Void>,
+              int,
+              Pointer<OrtSessionOptions>,
+              Pointer<Pointer<OrtSession>>,
+            )>()(
           runtime.env,
           buffer.cast<Void>(),
           modelBytes.length,
@@ -66,6 +115,7 @@ class FfiOnnxSession implements OnnxSession {
         _ioNames(api, session, allocator, inputs: false),
         allocator,
         profiling,
+        execution,
       );
     } finally {
       calloc.free(buffer);
@@ -77,6 +127,20 @@ class FfiOnnxSession implements OnnxSession {
   final Pointer<OrtSession> _session;
   final Pointer<OrtAllocator> _allocator;
   final bool _profiling;
+  final FfiSessionExecution _execution;
+
+  /// `RunAsync` 第一次被 ORT 拒绝（会话没有 intra-op 线程池）后改为同步。
+  bool _asyncRun;
+
+  /// 本会话的执行队列尾（CPU 会话自己一条；GPU 会话用 [_gpuQueueTail]）。
+  Future<void> _queueTail = Future<void>.value();
+
+  /// 本 isolate 所有 GPU 会话共用的执行队列尾。
+  static Future<void> _gpuQueueTail = Future<void>.value();
+
+  /// 还没结束的 Run（close 要等它们，否则 ORT 线程会在已释放的会话上跑）。
+  int _inFlight = 0;
+  Completer<void>? _drained;
 
   /// 模型声明的输入 / 输出名，按序。
   final List<String> _inputNames;
@@ -115,9 +179,8 @@ class FfiOnnxSession implements OnnxSession {
             checkOrtStatus(
               api,
               api.ref.CastTypeInfoToTensorInfo.asFunction<
-                  Pointer<OrtStatus> Function(
-                      Pointer<OrtTypeInfo>,
-                      Pointer<Pointer<OrtTensorTypeAndShapeInfo>>)>()(
+                      Pointer<OrtStatus> Function(Pointer<OrtTypeInfo>,
+                          Pointer<Pointer<OrtTensorTypeAndShapeInfo>>)>()(
                   info, shapeOut),
             );
             final Pointer<OrtTensorTypeAndShapeInfo> shape = shapeOut.value;
@@ -163,8 +226,43 @@ class FfiOnnxSession implements OnnxSession {
   }
 
   @override
-  Future<Map<String, OnnxTensor>> run(Map<String, OnnxTensor> inputs) async {
-    if (_closed) throw StateError('会话已关闭');
+  Future<Map<String, OnnxTensor>> run(Map<String, OnnxTensor> inputs) {
+    if (_closed) {
+      return Future<Map<String, OnnxTensor>>.error(StateError('会话已关闭'));
+    }
+    final OnnxSessionInputResolver? resolve = _execution.resolveInputs;
+    final Map<String, OnnxTensor> resolved;
+    try {
+      resolved = resolve == null ? inputs : resolve(inputs, inputNames);
+    } catch (error, stack) {
+      return Future<Map<String, OnnxTensor>>.error(error, stack);
+    }
+    _inFlight++;
+    final Completer<Map<String, OnnxTensor>> done =
+        Completer<Map<String, OnnxTensor>>();
+    final Future<void> previous = _execution.gpu ? _gpuQueueTail : _queueTail;
+    final Future<void> tail = done.future.then<void>((_) {}, onError: (_) {});
+    if (_execution.gpu) {
+      _gpuQueueTail = tail;
+    } else {
+      _queueTail = tail;
+    }
+    previous.then<void>((_) async {
+      try {
+        // close 之前收下的 Run 照常跑完（close 会等它们）。
+        done.complete(await _runNow(resolved));
+      } catch (error, stack) {
+        done.completeError(error, stack);
+      } finally {
+        _inFlight--;
+        if (_inFlight == 0) _drained?.complete();
+      }
+    });
+    return done.future;
+  }
+
+  Future<Map<String, OnnxTensor>> _runNow(
+      Map<String, OnnxTensor> inputs) async {
     final Pointer<OrtApi> api = _runtime.api;
 
     // 只喂模型认得的输入名。多喂一个 ORT 会整体报错，而调用方常常按「全集」组装
@@ -202,10 +300,86 @@ class FfiOnnxSession implements OnnxSession {
         outputValues[i] = nullptr;
       }
 
-      checkOrtStatus(
-        api,
-        api.ref.Run.asFunction<
-            Pointer<OrtStatus> Function(
+      try {
+        bool ran = false;
+        if (_asyncRun) {
+          ran = await _runAsync(api, inputNamePtrs, inputValues, names.length,
+              outputNamePtrs, _outputNames.length, outputValues);
+        }
+        if (!ran) {
+          checkOrtStatus(
+            api,
+            api.ref.Run.asFunction<
+                Pointer<OrtStatus> Function(
+                  Pointer<OrtSession>,
+                  Pointer<OrtRunOptions>,
+                  Pointer<Pointer<Char>>,
+                  Pointer<Pointer<OrtValue>>,
+                  int,
+                  Pointer<Pointer<Char>>,
+                  int,
+                  Pointer<Pointer<OrtValue>>,
+                )>()(
+              _session,
+              nullptr,
+              inputNamePtrs,
+              inputValues,
+              names.length,
+              outputNamePtrs,
+              _outputNames.length,
+              outputValues,
+            ),
+          );
+        }
+
+        final Map<String, OnnxTensor> out = <String, OnnxTensor>{};
+        Object? readError;
+        StackTrace? readStack;
+        for (int i = 0; i < _outputNames.length; i++) {
+          final Pointer<OrtValue> value = outputValues[i];
+          if (value == nullptr) continue;
+          try {
+            if (readError == null) {
+              out[_outputNames[i]] = _readTensor(api, value);
+            }
+          } catch (error, stack) {
+            readError = error;
+            readStack = stack;
+          } finally {
+            api.ref.ReleaseValue
+                .asFunction<void Function(Pointer<OrtValue>)>()(value);
+          }
+        }
+        if (readError != null) Error.throwWithStackTrace(readError, readStack!);
+        return out;
+      } finally {
+        // 输入张量在读完输出后才释放：ORT 不拥有 p_data，提前放会是 use-after-free。
+        for (int i = 0; i < names.length; i++) {
+          if (inputValues[i] == nullptr) continue;
+          api.ref.ReleaseValue
+              .asFunction<void Function(Pointer<OrtValue>)>()(inputValues[i]);
+        }
+      }
+    } finally {
+      arena.releaseAll();
+    }
+  }
+
+  /// `RunAsync`；ORT 当场拒绝（会话没有 intra-op 线程池）时返回 false 并把本会话
+  /// 永久改成同步。Run 本身失败照常抛 [OrtException]。
+  Future<bool> _runAsync(
+    Pointer<OrtApi> api,
+    Pointer<Pointer<Char>> inputNames,
+    Pointer<Pointer<OrtValue>> inputValues,
+    int inputCount,
+    Pointer<Pointer<Char>> outputNames,
+    int outputCount,
+    Pointer<Pointer<OrtValue>> outputValues,
+  ) async {
+    final (int id, Future<Pointer<OrtStatus>> completion) =
+        _RunAsyncCallbacks.begin();
+    final Pointer<OrtStatus> submit = api.ref.RunAsync.asFunction<
+        Pointer<OrtStatus> Function(
           Pointer<OrtSession>,
           Pointer<OrtRunOptions>,
           Pointer<Pointer<Char>>,
@@ -214,44 +388,38 @@ class FfiOnnxSession implements OnnxSession {
           Pointer<Pointer<Char>>,
           int,
           Pointer<Pointer<OrtValue>>,
+          RunAsyncCallbackFn,
+          Pointer<Void>,
         )>()(
-          _session,
-          nullptr,
-          inputNamePtrs,
-          inputValues,
-          names.length,
-          outputNamePtrs,
-          _outputNames.length,
-          outputValues,
-        ),
-      );
-
-      final Map<String, OnnxTensor> out = <String, OnnxTensor>{};
-      for (int i = 0; i < _outputNames.length; i++) {
-        final Pointer<OrtValue> value = outputValues[i];
-        if (value == nullptr) continue;
-        try {
-          out[_outputNames[i]] = _readTensor(api, value);
-        } finally {
-          api.ref.ReleaseValue
-              .asFunction<void Function(Pointer<OrtValue>)>()(value);
-        }
-      }
-      // 输入张量在读完输出后才释放：ORT 不拥有 p_data，提前放会是 use-after-free。
-      for (int i = 0; i < names.length; i++) {
-        api.ref.ReleaseValue
-            .asFunction<void Function(Pointer<OrtValue>)>()(inputValues[i]);
-      }
-      return out;
-    } finally {
-      arena.releaseAll();
+      _session,
+      nullptr,
+      inputNames,
+      inputValues,
+      inputCount,
+      outputNames,
+      outputCount,
+      outputValues,
+      _RunAsyncCallbacks.pointer,
+      Pointer<Void>.fromAddress(id),
+    );
+    if (submit != nullptr) {
+      _RunAsyncCallbacks.abandon(id);
+      api.ref.ReleaseStatus
+          .asFunction<void Function(Pointer<OrtStatus>)>()(submit);
+      _asyncRun = false;
+      return false;
     }
+    checkOrtStatus(api, await completion);
+    return true;
   }
 
   @override
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    if (_inFlight > 0) {
+      await (_drained ??= Completer<void>()).future;
+    }
     try {
       if (_profiling) {
         final api = _runtime.api;
@@ -278,6 +446,7 @@ class FfiOnnxSession implements OnnxSession {
     } finally {
       _runtime.api.ref.ReleaseSession
           .asFunction<void Function(Pointer<OrtSession>)>()(_session);
+      _execution.cudaLease?.close();
     }
   }
 
@@ -325,12 +494,12 @@ class FfiOnnxSession implements OnnxSession {
             api,
             inputs
                 ? api.ref.SessionGetInputName.asFunction<
-                    Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
-                        Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
+                        Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
+                            Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
                     session, i, allocator, nameOut)
                 : api.ref.SessionGetOutputName.asFunction<
-                    Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
-                        Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
+                        Pointer<OrtStatus> Function(Pointer<OrtSession>, int,
+                            Pointer<OrtAllocator>, Pointer<Pointer<Char>>)>()(
                     session, i, allocator, nameOut),
           );
           names.add(nameOut.value.cast<Utf8>().toDartString());
@@ -392,14 +561,14 @@ class FfiOnnxSession implements OnnxSession {
       api,
       api.ref.CreateTensorWithDataAsOrtValue.asFunction<
           Pointer<OrtStatus> Function(
-        Pointer<OrtMemoryInfo>,
-        Pointer<Void>,
-        int,
-        Pointer<Int64>,
-        int,
-        int,
-        Pointer<Pointer<OrtValue>>,
-      )>()(
+            Pointer<OrtMemoryInfo>,
+            Pointer<Void>,
+            int,
+            Pointer<Int64>,
+            int,
+            int,
+            Pointer<Pointer<OrtValue>>,
+          )>()(
         arena.cpuMemoryInfo(api),
         data,
         byteLength,
@@ -431,8 +600,7 @@ class FfiOnnxSession implements OnnxSession {
           checkOrtStatus(
             api,
             api.ref.GetDimensionsCount.asFunction<
-                Pointer<OrtStatus> Function(
-                    Pointer<OrtTensorTypeAndShapeInfo>,
+                Pointer<OrtStatus> Function(Pointer<OrtTensorTypeAndShapeInfo>,
                     Pointer<Size>)>()(info, dimCountOut),
           );
           final int dimCount = dimCountOut.value;
@@ -469,9 +637,8 @@ class FfiOnnxSession implements OnnxSession {
               checkOrtStatus(
                 api,
                 api.ref.GetTensorMutableData.asFunction<
-                    Pointer<OrtStatus> Function(
-                        Pointer<OrtValue>, Pointer<Pointer<Void>>)>()(
-                    value, dataOut),
+                    Pointer<OrtStatus> Function(Pointer<OrtValue>,
+                        Pointer<Pointer<Void>>)>()(value, dataOut),
               );
               return _copyOut(typeOut.value, dataOut.value, count, shape);
             } finally {
@@ -504,8 +671,7 @@ class FfiOnnxSession implements OnnxSession {
     int count,
     List<int> shape,
   ) {
-    const int kFloat =
-        1; // ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
+    const int kFloat = 1; // ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
     const int kInt32 = 6;
     const int kInt64 = 7;
     switch (elementType) {
@@ -530,6 +696,48 @@ class FfiOnnxSession implements OnnxSession {
           '不支持的输出元素类型 $elementType（本层只处理 float32 / int32 / int64）',
         );
     }
+  }
+}
+
+/// 本 isolate 的 `RunAsync` 完成回调（一个 listener 服务全部会话）。
+///
+/// listener 一旦建好就不关：关掉之后 ORT 线程再调这个指针是未定义行为，而 ORT
+/// 什么时候回调由它决定。没有在途 Run 时把 `keepIsolateAlive` 放开，不拖住
+/// isolate 的自然退出；会话 close 会先等自己的在途 Run，所以按约定先关会话再
+/// 退出 isolate 的宿主不会留下悬空回调。
+abstract final class _RunAsyncCallbacks {
+  static NativeCallable<RunAsyncCallbackFnFunction>? _callable;
+  static final Map<int, Completer<Pointer<OrtStatus>>> _pending =
+      <int, Completer<Pointer<OrtStatus>>>{};
+  static int _nextId = 1;
+
+  static RunAsyncCallbackFn get pointer => (_callable ??=
+          NativeCallable<RunAsyncCallbackFnFunction>.listener(_onDone)
+            ..keepIsolateAlive = false)
+      .nativeFunction;
+
+  static (int, Future<Pointer<OrtStatus>>) begin() {
+    final int id = _nextId++;
+    final Completer<Pointer<OrtStatus>> completer =
+        Completer<Pointer<OrtStatus>>();
+    _pending[id] = completer;
+    pointer; // 确保 listener 已建
+    _callable!.keepIsolateAlive = true;
+    return (id, completer.future);
+  }
+
+  static void abandon(int id) {
+    _pending.remove(id);
+    if (_pending.isEmpty) _callable?.keepIsolateAlive = false;
+  }
+
+  static void _onDone(Pointer<Void> userData,
+      Pointer<Pointer<OrtValue>> outputs, int numOutputs, OrtStatusPtr status) {
+    final Completer<Pointer<OrtStatus>>? completer =
+        _pending.remove(userData.address);
+    if (_pending.isEmpty) _callable?.keepIsolateAlive = false;
+    // 输出已经写进调用方传的 output 数组（就是 [outputs]），由调用方读取并释放。
+    completer?.complete(status);
   }
 }
 
@@ -567,16 +775,17 @@ class _RunArena {
     final Pointer<OrtMemoryInfo>? existing = _memoryInfo;
     if (existing != null) return existing;
     _api = api;
-    final Pointer<Pointer<OrtMemoryInfo>> out = calloc<Pointer<OrtMemoryInfo>>();
+    final Pointer<Pointer<OrtMemoryInfo>> out =
+        calloc<Pointer<OrtMemoryInfo>>();
     try {
       checkOrtStatus(
         api,
         api.ref.CreateCpuMemoryInfo.asFunction<
             Pointer<OrtStatus> Function(
-          int,
-          int,
-          Pointer<Pointer<OrtMemoryInfo>>,
-        )>()(
+              int,
+              int,
+              Pointer<Pointer<OrtMemoryInfo>>,
+            )>()(
           OrtAllocatorType.OrtArenaAllocator.value,
           OrtMemType.OrtMemTypeDefault.value,
           out,

@@ -15,11 +15,13 @@
 /// 去重——本进程里一旦有了一份 `DirectML.dll`，ORT 之后再按裸名 LoadLibrary
 /// 拿到的就是同一个模块，不再受搜索顺序与 System32 里那份旧版左右。
 ///
-/// 候选序列（与 onnxruntime.dll 同范式：显式 > 随包 > 托管 > 系统）：
+/// 候选序列（与 onnxruntime.dll 同范式：显式 > 随 core > 随包 > 托管 > 系统）：
 /// 1. `ASR_DIRECTML_LIB`
-/// 2. 可执行文件同级（发布包随附）
-/// 3. 按需下载的 ORT 托管目录（`OrtRuntime.managedRuntimeDir`）
-/// 4. `%SystemRoot%\System32\DirectML.dll`
+/// 2. 本进程 core 所在目录（`OrtRuntime.selectCore` 选中的 DirectML core 与它
+///    配套的 DirectML.dll 同目录下载）
+/// 3. 可执行文件同级（发布包随附）
+/// 4. 按需下载的 ORT 托管目录（`OrtRuntime.managedRuntimeDir`）
+/// 5. `%SystemRoot%\System32\DirectML.dll`
 ///
 /// 不随 ORT 一起按需下载：`Microsoft.AI.DirectML` nupkg 为了塞 Xbox 与 debug
 /// 二进制有 202 MB，为一个 18 MB 的 DLL 拖它不划算；发布包由 CI 抽出来随附。
@@ -129,6 +131,7 @@ class DirectMlRuntime {
     Map<String, String>? environment,
     String? executablePath,
     String? managedDir,
+    String? coreDir,
     String? systemRoot,
     bool? isWindows,
     List<int>? Function(String path)? readVersion,
@@ -142,6 +145,7 @@ class DirectMlRuntime {
       environment: environment,
       executablePath: executablePath,
       managedDir: managedDir,
+      coreDir: coreDir ?? _processCoreDir(),
       systemRoot: systemRoot,
     );
     final List<int>? Function(String) version = readVersion ?? readFileVersion;
@@ -184,6 +188,7 @@ class DirectMlRuntime {
     Map<String, String>? environment,
     String? executablePath,
     String? managedDir,
+    String? coreDir,
     String? systemRoot,
     p.Context? pathContext,
   }) {
@@ -195,11 +200,23 @@ class DirectMlRuntime {
     final String root = systemRoot ?? env['SystemRoot'] ?? r'C:\Windows';
     return <String>[
       if (override != null && override.trim().isNotEmpty) override.trim(),
+      if (coreDir != null && coreDir.trim().isNotEmpty)
+        ctx.join(coreDir.trim(), libraryFileName),
       ctx.join(ctx.dirname(exe), libraryFileName),
       if (managed != null && managed.trim().isNotEmpty)
         ctx.join(managed.trim(), libraryFileName),
       ctx.join(root, 'System32', libraryFileName),
     ];
+  }
+
+  /// 本进程 core（已绑定的，没有则选中的）所在目录；裸库名（交给系统搜索的那种）
+  /// 没有目录可言，返回 null。
+  static String? _processCoreDir() {
+    final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
+    final String core =
+        info.boundPath.isNotEmpty ? info.boundPath : info.selectedPath;
+    if (core.isEmpty || !p.isAbsolute(core)) return null;
+    return p.dirname(core);
   }
 
   /// 读 PE 文件版本（`VS_FIXEDFILEINFO.dwFileVersion`），走 `version.dll`。

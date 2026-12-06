@@ -50,6 +50,20 @@ void main() {
       ]);
     });
 
+    test('本进程 core 目录（选中的 DirectML core 旁）排在显式之后、可执行文件同级之前', () {
+      final List<String> c = DirectMlRuntime.resolveCandidates(
+        environment: <String, String>{'SystemRoot': r'C:\Windows'},
+        executablePath: r'D:\app\fushi-subs.exe',
+        coreDir: r'D:\data\gpu_runtime\directml\v1',
+        pathContext: p.windows,
+      );
+      expect(c, <String>[
+        r'D:\data\gpu_runtime\directml\v1\DirectML.dll',
+        r'D:\app\DirectML.dll',
+        r'C:\Windows\System32\DirectML.dll',
+      ]);
+    });
+
     test('随包那份够新就选它，不去碰 System32 里的旧版', () {
       final String bundled = dll('app');
       final String system = dll('sys/System32');
@@ -58,6 +72,8 @@ void main() {
         environment: const <String, String>{},
         executablePath: p.join(tmp.path, 'app', 'fushi-subs.exe'),
         managedDir: null,
+        // 不读本进程 core 目录：同进程别的测试文件绑定过 ORT 时它会多出一个候选。
+        coreDir: '',
         systemRoot: p.join(tmp.path, 'sys'),
         readVersion: (String path) =>
             path == bundled ? <int>[1, 15, 4, 0] : <int>[1, 0, 0, 200713],
@@ -76,6 +92,8 @@ void main() {
         environment: const <String, String>{},
         executablePath: p.join(tmp.path, 'app', 'fushi-subs.exe'),
         managedDir: null,
+        // 不读本进程 core 目录：同进程别的测试文件绑定过 ORT 时它会多出一个候选。
+        coreDir: '',
         systemRoot: p.join(tmp.path, 'sys'),
         readVersion: (_) => <int>[1, 0, 0, 200713],
       );
@@ -96,6 +114,8 @@ void main() {
         environment: <String, String>{'ASR_DIRECTML_LIB': a},
         executablePath: p.join(tmp.path, 'b', 'x.exe'),
         managedDir: null,
+        // 不读本进程 core 目录：同进程别的测试文件绑定过 ORT 时它会多出一个候选。
+        coreDir: '',
         systemRoot: p.join(tmp.path, 'nope'),
         readVersion: (String path) => path == a ? null : <int>[1, 12, 0, 0],
       );
@@ -109,6 +129,8 @@ void main() {
         environment: const <String, String>{},
         executablePath: p.join(tmp.path, 'app', 'x.exe'),
         managedDir: null,
+        // 不读本进程 core 目录：同进程别的测试文件绑定过 ORT 时它会多出一个候选。
+        coreDir: '',
         systemRoot: p.join(tmp.path, 'nope'),
       );
       expect(r.found, isFalse);

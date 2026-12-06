@@ -108,9 +108,8 @@ const int kAsrStaticMaxSegmentMs = 10000;
 /// 120k 帧/s 以上）。桌面基线本身占 4.5 GB，两桶时本进程约 5.7 GB（英语）/
 /// 6.9 GB（日语）；padding 剩下的空间只能靠更多显存换，本机没有。
 /// 哪些执行后端真的实现了 free-dimension override —— 也就是静态桶**唯一**能带来
-/// 收益的那批。白名单不是黑名单：`freeDimensionOverrides` 只有 vendored
-/// flutter_onnxruntime 的 Windows 插件读（`third_party/flutter_onnxruntime/
-/// PATCHES.md` delta #8），其它平台插件收到这个 key 直接忽略。写成「不是 CPU」
+/// 收益的那批。白名单不是黑名单：`freeDimensionOverrides` 只有 FFI 后端
+/// （`asr_onnx_ffi`）实现，移动端的插件后端收到这个参数直接忽略。写成「不是 CPU」
 /// 会让以后新开的任何 EP（BUG-1613 的 CoreML 就在路上）自动拿到一个
 /// 「桶建得成、run 也不失败、零收益、且永远不触发回退」的池子。
 const Set<OnnxExecutionProvider> kAsrStaticBucketProviders =
