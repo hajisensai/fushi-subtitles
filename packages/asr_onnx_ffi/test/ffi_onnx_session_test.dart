@@ -143,6 +143,26 @@ void main() {
       );
     });
 
+    test('含非 ASCII 字符的路径也能按文件路径建会话并完成推理（CreateSession 编码验证）', () async {
+      final Directory tmp = Directory.systemTemp.createTempSync('asr_ort_路径_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final File copied = File(p.join(tmp.path, '模型_tiny_decoder.onnx'))
+        ..writeAsBytesSync(File(decoderPath).readAsBytesSync());
+      final OnnxSession s = await factory.createSession(
+        copied.path,
+        providers: cpu,
+        freeDimensionOverrides: const <String, int>{'N': 2},
+      );
+      addTearDown(s.close);
+      final Map<String, OnnxTensor> out = await s.run(<String, OnnxTensor>{
+        'y': OnnxTensor.int64(
+          Int64List.fromList(<int>[0, 1, 1, 0]),
+          <int>[2, 2],
+        ),
+      });
+      expect(out['decoder_out']!.shape, <int>[2, 4]);
+    });
+
     test('请求本机没有的加速 EP → 回退 CPU，且回退原因可观测', () async {
       final Set<OnnxExecutionProvider> available =
           await factory.availableAcceleratedProviders();

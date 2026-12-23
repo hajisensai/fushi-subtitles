@@ -18,10 +18,12 @@ import 'package:fushi_asr_core/src/asr/asr_greedy_graph.dart';
 import 'package:fushi_asr_core/src/asr/asr_model_manifest.dart';
 import 'package:fushi_asr_core/src/asr/asr_model_store.dart';
 import 'package:fushi_asr_core/src/asr/asr_nemo_mel.dart';
-import 'package:fushi_asr_core/src/asr/asr_transcribe_job.dart' show AsrSegmentDecoder;
+import 'package:fushi_asr_core/src/asr/asr_transcribe_job.dart'
+    show AsrSegmentDecoder;
 import 'package:fushi_asr_core/src/asr/asr_transducer_decoder.dart';
 import 'package:fushi_asr_core/src/asr/asr_types.dart';
-import 'package:fushi_asr_core/src/asr/asr_vad.dart' show kAsrDefaultMaxSegmentMs;
+import 'package:fushi_asr_core/src/asr/asr_vad.dart'
+    show kAsrDefaultMaxSegmentMs;
 import 'package:fushi_asr_core/src/asr/asr_vocal_separation.dart';
 import 'package:fushi_asr_core/src/onnx/onnx_inference.dart';
 
@@ -60,8 +62,9 @@ AsrPlatform currentAsrPlatform() {
 /// | 平台 | fp32 编码器 | int8 编码器 |
 /// |---|---|---|
 /// | Windows | cuda（若 available）→ directml（若 available）→ 否则 CPU | CPU |
+/// | Linux | cuda（若 available）→ 否则 CPU | CPU |
 /// | macOS / iOS | CPU（CoreML 默认不开，见下） | CPU |
-/// | Linux / Android | CPU | CPU |
+/// | Android | CPU | CPU |
 ///
 /// - **GPU EP 只给 fp32 编码器**。BUG-2050 实测：int8 量化模型在 ORT 1.22.0 的
 ///   DirectML EP 上根本建不出会话（`MLOperatorAuthorImpl.cpp(2851)`
@@ -74,10 +77,13 @@ AsrPlatform currentAsrPlatform() {
 ///   fp32 检测器那 19.4 倍加速的形态。CUDA 在我们出的 ORT NuGet 里不存在
 ///   （`microsoft.ml.onnxruntime.directml`，见 `ocr_inference.dart`），但若
 ///   available 集合里真有它——将来换了带 CUDA EP 的包——就优先于 DirectML。
+/// - **Linux：CUDA 若 available 就用**（与 `fushi_server` 的
+///   `ServerGpuBudgetOnnxFactory` 对齐）。随包 CPU 版 ORT 不会上报 CUDA，自然留在
+///   CPU；用户通过 `ASR_ONNXRUNTIME_LIB` 提供带 CUDA EP 的 ORT 时即可走 CUDA。
 /// - **macOS：auto 仍推荐 INT8 CPU；coreml 显式请求 FP32 CoreML**。
 ///   M4 日语实测动态图分成 263 个 CoreML 子图，整段速度慢于 INT8 CPU，
 ///   因此不把实验后端作为自动默认。iOS 尚未验证，仍保持 CPU。
-/// - Linux / Android：CPU。
+/// - Android：CPU。
 /// - [AsrAccelerationPreference.cpuOnly] 恒 CPU。
 /// - 任何加速 EP 后面永远缀 CPU 兜底：运行期建不出会话由
 ///   `createOnnxSessionWithProviderFallback` 退到 CPU（BUG-2034）。
@@ -100,28 +106,42 @@ List<OnnxExecutionProvider> selectAsrEncoderProviders({
     }
     return const [OnnxExecutionProvider.coreml, OnnxExecutionProvider.cpu];
   }
-  if (preference == AsrAccelerationPreference.directml ||
-      preference == AsrAccelerationPreference.cuda) {
-    final OnnxExecutionProvider wanted =
-        preference == AsrAccelerationPreference.cuda
-        ? OnnxExecutionProvider.cuda
-        : OnnxExecutionProvider.directml;
-    if (platform != AsrPlatform.windows || !available.contains(wanted)) {
+  if (preference == AsrAccelerationPreference.directml) {
+    if (platform != AsrPlatform.windows ||
+        !available.contains(OnnxExecutionProvider.directml)) {
       throw UnsupportedError(
-        'Requested ${wanted.name} is unavailable on this platform/runtime',
+        'Requested directml is unavailable on this platform/runtime',
       );
     }
-    return <OnnxExecutionProvider>[wanted, OnnxExecutionProvider.cpu];
+    return const <OnnxExecutionProvider>[
+      OnnxExecutionProvider.directml,
+      OnnxExecutionProvider.cpu,
+    ];
+  }
+  if (preference == AsrAccelerationPreference.cuda) {
+    final bool supportsCuda =
+        platform == AsrPlatform.windows || platform == AsrPlatform.linux;
+    if (!supportsCuda || !available.contains(OnnxExecutionProvider.cuda)) {
+      throw UnsupportedError(
+        'Requested cuda is unavailable on this platform/runtime',
+      );
+    }
+    return const <OnnxExecutionProvider>[
+      OnnxExecutionProvider.cuda,
+      OnnxExecutionProvider.cpu,
+    ];
   }
   final List<OnnxExecutionProvider> preferenceOrder = switch (platform) {
     AsrPlatform.windows => const <OnnxExecutionProvider>[
         OnnxExecutionProvider.cuda,
         OnnxExecutionProvider.directml,
       ],
+    AsrPlatform.linux => const <OnnxExecutionProvider>[
+        OnnxExecutionProvider.cuda,
+      ],
     // 自动模式保留 CPU；macOS CoreML 由上面的显式分支选择。
     AsrPlatform.macos ||
     AsrPlatform.ios ||
-    AsrPlatform.linux ||
     AsrPlatform.android =>
       const <OnnxExecutionProvider>[],
   };
@@ -289,10 +309,10 @@ class AsrEngineSessions {
     this.nemoGpuBatchBudget,
     this.vocalSeparator,
   }) : assert(
-         asrIsCtcArchitecture(architecture) ||
-             (decoder != null && joiner != null),
-         'transducer 需要 decoder / joiner 会话',
-       );
+          asrIsCtcArchitecture(architecture) ||
+              (decoder != null && joiner != null),
+          'transducer 需要 decoder / joiner 会话',
+        );
 
   /// 同一套会话、换一个 EP 解析说明（健康检查回退时把原因记上去）。
   AsrEngineSessions withEncoderResolution(OnnxProviderResolution resolution) =>
@@ -381,37 +401,36 @@ class AsrEngineSessions {
   /// 用本套会话构造批量解码器。in-process 与 isolate 两条装配路径都从这里拿，
   /// 包契约参数只在此处传递一次。
   AsrSegmentDecoder newDecoder() => switch (architecture) {
-    AsrModelArchitecture.transducer => AsrTransducerDecoder(
-      encoder: encoder,
-      decoder: decoder!,
-      joiner: joiner!,
-      tokens: tokens,
-      greedy: greedy,
-      greedyPool: greedyPool,
-      staticEncoders: staticEncoders,
-      contextSize: decoderContextSize,
-      indexType: indexType,
-    ),
-    AsrModelArchitecture.ctc => AsrCtcDecoder(
-      model: encoder,
-      tokens: tokens,
-      staticSessions: staticEncoders,
-      nemoMel: nemoMel,
-    ),
-    AsrModelArchitecture.nemoCtc => AsrNemoCtcDecoder(
-      model: encoder,
-      tokens: tokens,
-      gpuBatchBudget: nemoGpuBatchBudget,
-    ),
-  };
+        AsrModelArchitecture.transducer => AsrTransducerDecoder(
+            encoder: encoder,
+            decoder: decoder!,
+            joiner: joiner!,
+            tokens: tokens,
+            greedy: greedy,
+            greedyPool: greedyPool,
+            staticEncoders: staticEncoders,
+            contextSize: decoderContextSize,
+            indexType: indexType,
+          ),
+        AsrModelArchitecture.ctc => AsrCtcDecoder(
+            model: encoder,
+            tokens: tokens,
+            staticSessions: staticEncoders,
+            nemoMel: nemoMel,
+          ),
+        AsrModelArchitecture.nemoCtc => AsrNemoCtcDecoder(
+            model: encoder,
+            tokens: tokens,
+            gpuBatchBudget: nemoGpuBatchBudget,
+          ),
+      };
 
   /// VAD 单段上限：zipformer 静态桶把段切到 10 s（见 [kAsrStaticMaxSegmentMs]），
   /// CTC 桶按 21 s 建、Omnilingual 本身吃得下 40 s，保持 VAD 默认 20 s。
   ///
   /// NeMo mel 前端（Kitsune）也取 10 s：评测与 SubThx 都按 ≤ 10 s 段跑，段越长
   /// 一批补零越多。
-  int get maxSegmentMs =>
-      (architecture == AsrModelArchitecture.transducer &&
+  int get maxSegmentMs => (architecture == AsrModelArchitecture.transducer &&
               staticEncoders != null) ||
           nemoMel != null
       ? kAsrStaticMaxSegmentMs
@@ -476,8 +495,8 @@ class AsrEngineLoader {
   /// 抽包前这里默认 new 一个插件工厂，那条默认值正是把整条依赖链钉死在 Flutter 上
   /// 的东西。
   AsrEngineLoader({required OnnxSessionFactory factory, AsrPlatform? platform})
-    : _factory = factory,
-      _platform = platform;
+      : _factory = factory,
+        _platform = platform;
 
   final OnnxSessionFactory _factory;
   final AsrPlatform? _platform;
@@ -687,11 +706,11 @@ class AsrEngineLoader {
     }
     final List<OnnxExecutionProvider> encoderProviders =
         selectAsrEncoderProviders(
-          platform: _resolvedPlatform,
-          available: available,
-          preference: preference,
-          variant: variant,
-        );
+      platform: _resolvedPlatform,
+      available: available,
+      preference: preference,
+      variant: variant,
+    );
     const List<OnnxExecutionProvider> cpu = <OnnxExecutionProvider>[
       OnnxExecutionProvider.cpu,
     ];
@@ -803,8 +822,7 @@ class AsrEngineLoader {
           kAsrStaticBucketProviders.contains(effective)) {
         final int? budget = await _factory.deviceMemoryBudgetBytes();
         // 桶表：基准 / 调参用的显式覆盖优先，否则按显存预算选。
-        final List<AsrEncoderBucket> buckets =
-            staticBucketsOverride ??
+        final List<AsrEncoderBucket> buckets = staticBucketsOverride ??
             asrEncoderBucketsForBudget(budget, fp16: openedEncoder.fp16);
         developer.log(
           'ASR static encoder buckets for GPU budget '
@@ -963,7 +981,7 @@ class AsrEngineLoader {
       final String gpuBatchNote = nemoGpuBatchBudget == null
           ? ''
           : ' gpuBatchRows(15 s)='
-                '${asrNemoGpuBatchRows(longestSamples: 15 * kAsrSampleRate, budget: nemoGpuBatchBudget)}';
+              '${asrNemoGpuBatchRows(longestSamples: 15 * kAsrSampleRate, budget: nemoGpuBatchBudget)}';
       developer.log(
         'ASR ${store.pack.architecture.name} engine loaded (${variant.name}'
         '${openedEncoder.fp16 ? ', fp16' : ''}): $modelResolution '
@@ -1111,8 +1129,7 @@ class AsrEngineLoader {
     return _OpenedEncoder(
       session: session,
       modelPath: fp32Path,
-      resolution:
-          resolution ??
+      resolution: resolution ??
           OnnxProviderResolution(
             requested: providers,
             effective: providers.first,
@@ -1129,7 +1146,8 @@ class AsrEngineLoader {
     final File file;
     try {
       final Stopwatch clock = Stopwatch()..start();
-      file = await store.ensureFp16Encoder(role, convert: convertAsrModelToFp16);
+      file =
+          await store.ensureFp16Encoder(role, convert: convertAsrModelToFp16);
       developer.log(
         'ASR fp16 encoder ready in ${clock.elapsedMilliseconds}ms: ${file.path}',
         name: kAsrLogName,
@@ -1160,9 +1178,9 @@ class AsrEngineLoader {
       );
       return null;
     }
-    final OnnxProviderResolution effective =
-        resolution ??
-        OnnxProviderResolution(requested: providers, effective: providers.first);
+    final OnnxProviderResolution effective = resolution ??
+        OnnxProviderResolution(
+            requested: providers, effective: providers.first);
     if (!kAsrFp16Providers.contains(effective.effective)) {
       developer.log(
         'ASR fp16 encoder fell back to ${effective.effective.name}; '
@@ -1193,7 +1211,7 @@ class AsrEngineLoader {
       fallbackReason: resolution.fallbackReason == null
           ? 'accelerated provider probe failed: $probeError'
           : '${resolution.fallbackReason}; '
-                'accelerated provider probe failed: $probeError',
+              'accelerated provider probe failed: $probeError',
     );
   }
 }

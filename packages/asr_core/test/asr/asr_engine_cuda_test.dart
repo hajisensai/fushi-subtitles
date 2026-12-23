@@ -110,20 +110,38 @@ void main() {
       ]);
     });
 
-    test('显式 CUDA：可用就用', () {
+    test('显式 CUDA：Windows / Linux 可用就用', () {
       expect(pick(AsrAccelerationPreference.cuda), <OnnxExecutionProvider>[
         OnnxExecutionProvider.cuda,
         OnnxExecutionProvider.cpu,
       ]);
+      expect(
+        pick(
+          AsrAccelerationPreference.cuda,
+          platform: AsrPlatform.linux,
+          available: const <OnnxExecutionProvider>{OnnxExecutionProvider.cuda},
+        ),
+        <OnnxExecutionProvider>[
+          OnnxExecutionProvider.cuda,
+          OnnxExecutionProvider.cpu,
+        ],
+      );
     });
 
-    test('显式选了却不可用（运行库没装 / 非 Windows）：抛，不静默换别的', () {
+    test('显式选了却不可用（运行库没装 / 平台不支持）：抛，不静默换别的', () {
       expect(
         () => pick(
           AsrAccelerationPreference.cuda,
           available: const <OnnxExecutionProvider>{
             OnnxExecutionProvider.directml,
           },
+        ),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => pick(
+          AsrAccelerationPreference.cuda,
+          platform: AsrPlatform.macos,
         ),
         throwsUnsupportedError,
       );

@@ -104,7 +104,7 @@ class CudaRelease {
       'contextReset=$contextReset, open=$openSessions, error=$error)';
 }
 
-/// 一个 CUDA 插件会话在进程计数里占的位：会话关闭（或没建成）时必须 [close]。
+/// 一个 CUDA 插件会话在进程计数里占的位：会话关闭（或没建成）时必须 [close] / [dispose]。
 class CudaSessionLease {
   CudaSessionLease._();
 
@@ -116,6 +116,9 @@ class CudaSessionLease {
     _closed = true;
     CudaPluginEp._sessionClosed();
   }
+
+  /// [close] 的别名，便于按租约语义释放。
+  void dispose() => close();
 }
 
 /// 进程级 CUDA 插件 EP。
@@ -168,6 +171,34 @@ abstract final class CudaPluginEp {
       s.cudaRegistered = true;
       s.cudaDir = trimmed;
       return CudaRegistration(ok: true, deviceCount: s.cudaDeviceCount);
+    });
+  }
+
+  /// 为不经 [appendToSessionOptions] 的同进程消费方（例如共享 `OrtEnv` 的原生
+  /// `fushi_compute`）确保 CUDA 插件处于已装载状态并在进程计数 `openCudaSessions`
+  /// 里占一个位，防止持租期间被 60 秒空闲回收器卸掉插件库或重置主上下文。
+  ///
+  /// 消费方结束使用后必须调用 [CudaSessionLease.dispose] / [CudaSessionLease.close]
+  /// 归还租约。非 Windows 或尚未注册时返回 null；插件曾被空闲卸载时自动按原目录
+  /// 重装，重装失败抛 [OrtException]。
+  static CudaSessionLease? acquireLease({String? libraryPathOverride}) {
+    if (!isRegistered) return null;
+    final OrtRuntime runtime =
+        OrtRuntime.instance(libraryPathOverride: libraryPathOverride);
+    return OrtProcessState.locked((OrtSharedState s) {
+      if (!s.cudaRegistered) return null;
+      if (!s.cudaLoaded || _cudaDevices(runtime).isEmpty) {
+        final String? error = _loadLocked(runtime, s, s.cudaDir);
+        if (error != null) {
+          throw OrtException(
+            1,
+            'CUDA execution provider could not be reloaded: $error',
+          );
+        }
+      }
+      s.openCudaSessions = s.openCudaSessions + 1;
+      s.cudaGeneration = s.cudaGeneration + 1;
+      return CudaSessionLease._();
     });
   }
 

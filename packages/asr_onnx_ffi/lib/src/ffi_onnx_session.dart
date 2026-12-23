@@ -70,15 +70,82 @@ class FfiOnnxSession implements OnnxSession {
       this._outputNames, this._allocator, this._profiling, this._execution)
       : _asyncRun = _execution.asyncRun;
 
-  /// 用模型字节建会话。
+  /// 用磁盘模型文件路径建会话（走 `OrtApi.CreateSession`）。
   ///
-  /// 走 `CreateSessionFromArray`（吃 bytes）而不是 `CreateSession`（吃路径）是
-  /// 有意的：路径参数的类型是 `ORTCHAR_T*`，在 Windows 上是 `wchar_t*`、其它平台
-  /// 是 `char*`。跨平台生成的绑定只会给出一种，在 Windows 上按 UTF-8 传就是
-  /// **静默传一个乱码路径**。吃 bytes 的这条没有这个坑。
-  ///
-  /// 代价是模型字节要过一次 Dart 堆。ASR 最大的包是 fp32 编码器（约 600 MB），
-  /// 建会话本来就要把它读进内存，这一次拷贝在总量里是零头。
+  /// 优先按路径而不是 [create]（`CreateSessionFromArray`）：
+  /// - ORT 1.24.4 DirectML 在 `AddFreeDimensionOverrideByName`（静态 shape 桶）下，
+  ///   从内存数组建会话会在图优化 `SaveInitializedTensors` 阶段触发
+  ///   `!utils::HasExternalDataInMemory(tensor_proto)` 断言崩溃；按文件路径加载时
+  ///   ORT 持有真实 `model_path`，静态桶与外置权重（`model.onnx_data`）均能正常解析。
+  /// - 省掉将数百 MB 模型整份读入 Dart 堆再拷贝到 native 缓冲区的内存峰值。
+  /// - 跨平台 `ORTCHAR_T*`：Windows 编码为 UTF-16（`wchar_t*`），Unix 编码为 UTF-8
+  ///   （`char*`），不依赖 ffigen 单平台生成的 `Pointer<WChar>` 签名。
+  static FfiOnnxSession createFromFile(
+    OrtRuntime runtime,
+    String modelPath,
+    Pointer<OrtSessionOptions> options, {
+    bool profiling = false,
+    FfiSessionExecution execution = const FfiSessionExecution(),
+  }) {
+    final Pointer<OrtApi> api = runtime.api;
+    return using((Arena arena) {
+      final Pointer<Pointer<OrtSession>> sessionOut =
+          arena<Pointer<OrtSession>>();
+      final Pointer<OrtStatus> status;
+      if (Platform.isWindows) {
+        final Pointer<Utf16> pathPtr =
+            modelPath.toNativeUtf16(allocator: arena);
+        status = api.ref.CreateSession
+            .cast<
+                NativeFunction<
+                    Pointer<OrtStatus> Function(
+                      Pointer<OrtEnv>,
+                      Pointer<Utf16>,
+                      Pointer<OrtSessionOptions>,
+                      Pointer<Pointer<OrtSession>>,
+                    )>>()
+            .asFunction<
+                Pointer<OrtStatus> Function(
+                  Pointer<OrtEnv>,
+                  Pointer<Utf16>,
+                  Pointer<OrtSessionOptions>,
+                  Pointer<Pointer<OrtSession>>,
+                )>()(runtime.env, pathPtr, options, sessionOut);
+      } else {
+        final Pointer<Utf8> pathPtr = modelPath.toNativeUtf8(allocator: arena);
+        status = api.ref.CreateSession
+            .cast<
+                NativeFunction<
+                    Pointer<OrtStatus> Function(
+                      Pointer<OrtEnv>,
+                      Pointer<Char>,
+                      Pointer<OrtSessionOptions>,
+                      Pointer<Pointer<OrtSession>>,
+                    )>>()
+            .asFunction<
+                Pointer<OrtStatus> Function(
+                  Pointer<OrtEnv>,
+                  Pointer<Char>,
+                  Pointer<OrtSessionOptions>,
+                  Pointer<Pointer<OrtSession>>,
+                )>()(runtime.env, pathPtr.cast<Char>(), options, sessionOut);
+      }
+      checkOrtStatus(api, status);
+      final Pointer<OrtSession> session = sessionOut.value;
+      final Pointer<OrtAllocator> allocator = _defaultAllocator(api);
+      return FfiOnnxSession._(
+        runtime,
+        session,
+        _ioNames(api, session, allocator, inputs: true),
+        _ioNames(api, session, allocator, inputs: false),
+        allocator,
+        profiling,
+        execution,
+      );
+    });
+  }
+
+  /// 用内存模型字节建会话（`CreateSessionFromArray`；磁盘模型请用 [createFromFile]）。
   static FfiOnnxSession create(OrtRuntime runtime, Uint8List modelBytes,
       Pointer<OrtSessionOptions> options,
       {bool profiling = false,

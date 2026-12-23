@@ -29,6 +29,7 @@ export 'src/cuda_plugin_ep.dart'
         CudaPluginEp,
         CudaRegistration,
         CudaRelease,
+        CudaSessionLease,
         kCudaIdleReleaseDefault,
         kCudaIdleReleaseEnv,
         kCudaPluginEpName,

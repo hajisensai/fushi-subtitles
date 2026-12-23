@@ -46,7 +46,7 @@ class _FakeFactory implements OnnxSessionFactory {
   /// 静态 shape 桶会话（带 freeDimensionOverrides 建的）单独记，不覆盖同文件
   /// 的动态会话记录。
   final List<({_FakeSession session, Map<String, int> overrides})>
-  bucketSessions = <({_FakeSession session, Map<String, int> overrides})>[];
+      bucketSessions = <({_FakeSession session, Map<String, int> overrides})>[];
   int probeCalls = 0;
 
   @override
@@ -76,23 +76,22 @@ class _FakeFactory implements OnnxSessionFactory {
     }
     final _FakeSession session =
         await createOnnxSessionWithProviderFallback<_FakeSession>(
-          providers: providers,
-          onResolved: onProviderResolved,
-          create: (List<OnnxExecutionProvider> effective) async {
-            if (rejectAccelerated &&
-                effective.first != OnnxExecutionProvider.cpu) {
-              // 真实形态：ORT 在建 session 之中抛 PlatformException（BUG-2034）。
-              // 真实形态：后端在建 session 之中抛异常（插件后端是
-              // PlatformException(ORT_ERROR)，FFI 后端是 OrtException）。回退
-              // 判据是「首选 EP 没建成会话」，与异常类型无关。
-              throw Exception('${effective.first.name} rejected');
-            }
-            return _FakeSession(
-              modelPath,
-              List<OnnxExecutionProvider>.from(effective),
-            );
-          },
+      providers: providers,
+      onResolved: onProviderResolved,
+      create: (List<OnnxExecutionProvider> effective) async {
+        if (rejectAccelerated && effective.first != OnnxExecutionProvider.cpu) {
+          // 真实形态：ORT 在建 session 之中抛 PlatformException（BUG-2034）。
+          // 真实形态：后端在建 session 之中抛异常（插件后端是
+          // PlatformException(ORT_ERROR)，FFI 后端是 OrtException）。回退
+          // 判据是「首选 EP 没建成会话」，与异常类型无关。
+          throw Exception('${effective.first.name} rejected');
+        }
+        return _FakeSession(
+          modelPath,
+          List<OnnxExecutionProvider>.from(effective),
         );
+      },
+    );
     if (freeDimensionOverrides != null) {
       bucketSessions.add((session: session, overrides: freeDimensionOverrides));
     } else {
@@ -145,12 +144,13 @@ void main() {
     group('Windows fp32', () {
       List<OnnxExecutionProvider> select(
         Set<OnnxExecutionProvider> available,
-      ) => selectAsrEncoderProviders(
-        platform: AsrPlatform.windows,
-        available: available,
-        preference: AsrAccelerationPreference.auto,
-        variant: AsrEncoderVariant.fp32,
-      );
+      ) =>
+          selectAsrEncoderProviders(
+            platform: AsrPlatform.windows,
+            available: available,
+            preference: AsrAccelerationPreference.auto,
+            variant: AsrEncoderVariant.fp32,
+          );
 
       test('DirectML 可用 → [directml, cpu]', () {
         expect(
@@ -248,22 +248,55 @@ void main() {
           throwsUnsupportedError);
     });
 
-    test('Linux / Android fp32：CPU', () {
-      for (final AsrPlatform platform in <AsrPlatform>[
-        AsrPlatform.linux,
-        AsrPlatform.android,
-      ]) {
-        expect(
-          selectAsrEncoderProviders(
-            platform: platform,
-            available: all,
-            preference: AsrAccelerationPreference.auto,
-            variant: AsrEncoderVariant.fp32,
-          ),
-          _cpu,
-          reason: platform.name,
-        );
-      }
+    test('Linux fp32：CUDA 可用选 [cuda, cpu]，否则 CPU（忽略 DirectML/CoreML）', () {
+      expect(
+        selectAsrEncoderProviders(
+          platform: AsrPlatform.linux,
+          available: all,
+          preference: AsrAccelerationPreference.auto,
+          variant: AsrEncoderVariant.fp32,
+        ),
+        const <OnnxExecutionProvider>[
+          OnnxExecutionProvider.cuda,
+          OnnxExecutionProvider.cpu,
+        ],
+      );
+      expect(
+        selectAsrEncoderProviders(
+          platform: AsrPlatform.linux,
+          available: const <OnnxExecutionProvider>{
+            OnnxExecutionProvider.directml,
+            OnnxExecutionProvider.coreml,
+          },
+          preference: AsrAccelerationPreference.auto,
+          variant: AsrEncoderVariant.fp32,
+        ),
+        _cpu,
+      );
+      expect(
+        selectAsrEncoderProviders(
+          platform: AsrPlatform.linux,
+          available: const <OnnxExecutionProvider>{OnnxExecutionProvider.cuda},
+          preference: AsrAccelerationPreference.cuda,
+          variant: AsrEncoderVariant.fp32,
+        ),
+        const <OnnxExecutionProvider>[
+          OnnxExecutionProvider.cuda,
+          OnnxExecutionProvider.cpu,
+        ],
+      );
+    });
+
+    test('Android fp32：CPU', () {
+      expect(
+        selectAsrEncoderProviders(
+          platform: AsrPlatform.android,
+          available: all,
+          preference: AsrAccelerationPreference.auto,
+          variant: AsrEncoderVariant.fp32,
+        ),
+        _cpu,
+      );
     });
 
     test('任何加速 EP 后面都缀 CPU 兜底，且列表恰两项', () {
@@ -303,6 +336,25 @@ void main() {
       );
     });
 
+    test('Linux 有 CUDA → fp32；无 CUDA → int8', () {
+      expect(
+        recommendAsrEncoderVariant(
+          platform: AsrPlatform.linux,
+          available: const <OnnxExecutionProvider>{OnnxExecutionProvider.cuda},
+          preference: AsrAccelerationPreference.auto,
+        ),
+        AsrEncoderVariant.fp32,
+      );
+      expect(
+        recommendAsrEncoderVariant(
+          platform: AsrPlatform.linux,
+          available: const <OnnxExecutionProvider>{},
+          preference: AsrAccelerationPreference.auto,
+        ),
+        AsrEncoderVariant.int8,
+      );
+    });
+
     test('cpuOnly → int8，即使有 GPU EP', () {
       expect(
         recommendAsrEncoderVariant(
@@ -314,11 +366,10 @@ void main() {
       );
     });
 
-    test('Apple / Linux / Android → int8', () {
+    test('Apple / Android auto → int8', () {
       for (final AsrPlatform platform in <AsrPlatform>[
         AsrPlatform.macos,
         AsrPlatform.ios,
-        AsrPlatform.linux,
         AsrPlatform.android,
       ]) {
         expect(
@@ -366,12 +417,13 @@ void main() {
       required Set<OnnxExecutionProvider> available,
       required AsrEncoderVariant variant,
       AsrAccelerationPreference preference = AsrAccelerationPreference.auto,
-    }) => selectAsrEncoderProviders(
-      platform: currentAsrPlatform(),
-      available: available,
-      preference: preference,
-      variant: variant,
-    );
+    }) =>
+        selectAsrEncoderProviders(
+          platform: currentAsrPlatform(),
+          available: available,
+          preference: preference,
+          variant: variant,
+        );
 
     test('shouldPrewarmAllStaticBuckets：全桶表 + 预算已知 + 素材 ≥ 15 min 才全预热', () {
       const int gib = 1024 * 1024 * 1024;
@@ -421,9 +473,12 @@ void main() {
       );
       for (final ({_FakeSession session, Map<String, int> overrides}) b
           in gpu.bucketSessions) {
-        expect(b.session.providers, <OnnxExecutionProvider>[
-          OnnxExecutionProvider.directml,
-        ], reason: '静态桶不带 CPU 兜底');
+        expect(
+            b.session.providers,
+            <OnnxExecutionProvider>[
+              OnnxExecutionProvider.directml,
+            ],
+            reason: '静态桶不带 CPU 兜底');
         expect(b.overrides.keys, containsAll(<String>['N', 'T']));
       }
       await onGpu.close();
@@ -451,10 +506,10 @@ void main() {
         final _FakeFactory factory = _FakeFactory(available: available);
         final AsrEngineSessions sessions =
             await AsrEngineLoader(factory: factory).load(
-              store: store,
-              variant: AsrEncoderVariant.fp32,
-              preference: AsrAccelerationPreference.auto,
-            );
+          store: store,
+          variant: AsrEncoderVariant.fp32,
+          preference: AsrAccelerationPreference.auto,
+        );
 
         final List<OnnxExecutionProvider> expected = expectedEncoder(
           available: available,
@@ -511,9 +566,8 @@ void main() {
         expect(
           identical(
             sessions.joiner,
-            factory.sessions[kAsrJapanesePack
-                .fileForRole(AsrModelRole.joinerFp32)
-                .fileName],
+            factory.sessions[
+                kAsrJapanesePack.fileForRole(AsrModelRole.joinerFp32).fileName],
           ),
           isTrue,
         );
@@ -530,12 +584,12 @@ void main() {
           OnnxExecutionProvider.directml,
         },
       );
-      final AsrEngineSessions sessions = await AsrEngineLoader(factory: factory)
-          .load(
-            store: store,
-            variant: AsrEncoderVariant.int8,
-            preference: AsrAccelerationPreference.auto,
-          );
+      final AsrEngineSessions sessions =
+          await AsrEngineLoader(factory: factory).load(
+        store: store,
+        variant: AsrEncoderVariant.int8,
+        preference: AsrAccelerationPreference.auto,
+      );
       expect(
         factory
             .sessions[kAsrJapanesePack
@@ -564,12 +618,12 @@ void main() {
           OnnxExecutionProvider.directml,
         },
       );
-      final AsrEngineSessions sessions = await AsrEngineLoader(factory: factory)
-          .load(
-            store: store,
-            variant: AsrEncoderVariant.fp32,
-            preference: AsrAccelerationPreference.cpuOnly,
-          );
+      final AsrEngineSessions sessions =
+          await AsrEngineLoader(factory: factory).load(
+        store: store,
+        variant: AsrEncoderVariant.fp32,
+        preference: AsrAccelerationPreference.cpuOnly,
+      );
       expect(factory.probeCalls, 0);
       for (final _FakeSession session in factory.sessions.values) {
         expect(session.providers, _cpu, reason: session.path);
@@ -594,12 +648,12 @@ void main() {
         available: available,
         rejectAccelerated: true,
       );
-      final AsrEngineSessions sessions = await AsrEngineLoader(factory: factory)
-          .load(
-            store: store,
-            variant: AsrEncoderVariant.fp32,
-            preference: AsrAccelerationPreference.auto,
-          );
+      final AsrEngineSessions sessions =
+          await AsrEngineLoader(factory: factory).load(
+        store: store,
+        variant: AsrEncoderVariant.fp32,
+        preference: AsrAccelerationPreference.auto,
+      );
       expect(
         factory
             .sessions[kAsrJapanesePack
@@ -618,12 +672,12 @@ void main() {
       final _FakeFactory factory = _FakeFactory(
         probeError: StateError('no ORT native'),
       );
-      final AsrEngineSessions sessions = await AsrEngineLoader(factory: factory)
-          .load(
-            store: store,
-            variant: AsrEncoderVariant.fp32,
-            preference: AsrAccelerationPreference.auto,
-          );
+      final AsrEngineSessions sessions =
+          await AsrEngineLoader(factory: factory).load(
+        store: store,
+        variant: AsrEncoderVariant.fp32,
+        preference: AsrAccelerationPreference.auto,
+      );
       expect(
         factory
             .sessions[kAsrJapanesePack
@@ -642,9 +696,8 @@ void main() {
 
     test('中途建会话失败：已建的会话全部关闭，异常原样抛出', () async {
       final _FakeFactory factory = _FakeFactory(
-        failOnPathSuffix: kAsrJapanesePack
-            .fileForRole(AsrModelRole.joinerInt8)
-            .fileName,
+        failOnPathSuffix:
+            kAsrJapanesePack.fileForRole(AsrModelRole.joinerInt8).fileName,
       );
       await expectLater(
         AsrEngineLoader(factory: factory).load(
@@ -668,12 +721,12 @@ void main() {
 
     test('close 关掉四个会话', () async {
       final _FakeFactory factory = _FakeFactory();
-      final AsrEngineSessions sessions = await AsrEngineLoader(factory: factory)
-          .load(
-            store: store,
-            variant: AsrEncoderVariant.int8,
-            preference: AsrAccelerationPreference.cpuOnly,
-          );
+      final AsrEngineSessions sessions =
+          await AsrEngineLoader(factory: factory).load(
+        store: store,
+        variant: AsrEncoderVariant.int8,
+        preference: AsrAccelerationPreference.cpuOnly,
+      );
       await sessions.close();
       expect(factory.sessions, hasLength(4));
       for (final _FakeSession session in factory.sessions.values) {

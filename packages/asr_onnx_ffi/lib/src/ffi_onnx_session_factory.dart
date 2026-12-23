@@ -5,7 +5,6 @@ import 'dart:developer' as developer;
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:fushi_asr_core/asr_core.dart';
 import 'package:ffi/ffi.dart';
@@ -103,7 +102,7 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
     if (!file.existsSync()) {
       throw FileSystemException('模型文件不存在', modelPath);
     }
-    final Uint8List bytes = await file.readAsBytes();
+    final String resolvedPath = file.absolute.path;
     String? coreMlCache;
     if (providers.contains(OnnxExecutionProvider.coreml) && Platform.isMacOS) {
       final root = await asrSupportRootDirectory();
@@ -111,6 +110,7 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
       // bytes, runtime version and shape overrides to prevent stale reuse.
       final shapes = (freeDimensionOverrides?.entries.toList() ?? [])
         ..sort((a, b) => a.key.compareTo(b.key));
+      final Digest modelDigest = await sha256.bind(file.openRead()).first;
       coreMlCache = p.join(
           root.path,
           'coreml_cache',
@@ -119,7 +119,7 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
               '${_staticCoreMlInputs ? '-static-inputs-only' : ''}'
               '${_coreMlComputeUnits == 'ALL' ? '' : '-$_coreMlComputeUnits'}'
               '${_coreMlSpecialization.cacheSuffix}',
-          sha256.convert(bytes).toString(),
+          modelDigest.toString(),
           shapes.isEmpty
               ? 'dynamic'
               : sha256
@@ -133,9 +133,8 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
       onResolved: onProviderResolved,
       logName: logName,
       create: (List<OnnxExecutionProvider> effective) async => _create(
-        bytes,
+        resolvedPath,
         effective,
-        modelDir: file.parent.path,
         intraOpNumThreads: intraOpNumThreads,
         freeDimensionOverrides: freeDimensionOverrides,
         coreMlCache: coreMlCache,
@@ -144,9 +143,8 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
   }
 
   OnnxSession _create(
-    Uint8List bytes,
+    String modelPath,
     List<OnnxExecutionProvider> providers, {
-    required String modelDir,
     int? intraOpNumThreads,
     Map<String, int>? freeDimensionOverrides,
     String? coreMlCache,
@@ -174,13 +172,11 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
           provider: preferred,
           callerThreads: intraOpNumThreads);
       intraOpNumThreads = tuning.threads;
-      // 会话是从内存字节建的（见 [createSession]），ORT 不知道模型在哪个目录，
-      // 带外置权重（`model.onnx` + `model.onnx_data` / `model.weights`）的图会在
-      // 初始化时报 `model_path must not be empty`。显式告诉它去模型同级目录找；
-      // 没有外置权重的图不读这一项。ORT ≥ 1.18 认这个键（本包要求 1.22）。
+      // 会话走 `CreateSession` 按文件路径加载，ORT 原生按 `modelPath` 所在目录解析
+      // 外置权重（`model.onnx_data`），且规避 ORT 1.24.4 DirectML 在静态桶优化下
+      // `CreateSessionFromArray` 触发的 `!utils::HasExternalDataInMemory` 崩溃。
       final Map<String, String> configEntries = <String, String>{
         ...tuning.entries,
-        'session.model_external_initializers_file_folder_path': modelDir,
       };
       for (final entry in configEntries.entries) {
         using((arena) {
@@ -283,9 +279,9 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
       }
 
       try {
-        return FfiOnnxSession.create(
+        return FfiOnnxSession.createFromFile(
           runtime,
-          bytes,
+          modelPath,
           options,
           profiling: profile,
           execution: FfiSessionExecution(
