@@ -76,6 +76,8 @@ class AsrTranscribePlan {
     this.probeError,
     this.availableProviders = const <OnnxExecutionProvider>{},
     AsrEncoderVariant? recommendedVariant,
+    this.vramBudgetBytes,
+    this.vramRequiredBytes,
   }) : _recommendedVariant = recommendedVariant;
 
   final AsrLanguage language;
@@ -105,6 +107,13 @@ class AsrTranscribePlan {
   /// 本机运行时探测到的加速 EP（[AsrAccelerationPreference.cpuOnly] 不探测，为
   /// 空）。界面据此决定给不给「DirectML」「CUDA」两个显式选项。
   final Set<OnnxExecutionProvider> availableProviders;
+
+  /// 探测到的本进程 GPU 可用显存预算（字节）；无显存门槛、无 GPU EP 或查不到时为 null。
+  final int? vramBudgetBytes;
+
+  /// 当前语言包的 fp32 GPU 最低显存预算门槛（字节，来自 `AsrModelPack.fp32GpuMinBudgetBytes`）；
+  /// 无显存门槛的包为 null。
+  final int? vramRequiredBytes;
 
   /// 能不能开始转录 —— 只看识别模型。
   bool get modelReady => modelStatus.ready;
@@ -349,6 +358,8 @@ class AsrTranscriptionService {
       modelStatus: await store.status(variant),
       probeError: probeError,
       availableProviders: Set<OnnxExecutionProvider>.unmodifiable(available),
+      vramBudgetBytes: budgetBytes,
+      vramRequiredBytes: pack.fp32GpuMinBudgetBytes,
     );
   }
 

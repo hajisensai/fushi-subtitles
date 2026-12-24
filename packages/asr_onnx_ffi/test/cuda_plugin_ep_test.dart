@@ -73,6 +73,10 @@ void main() {
     expect(CudaPluginEp.debugPathContains(r'C:\Windows', r'D:\gpu'), isFalse);
   });
 
+  test('非 Windows 或未注册时 acquireLease 返回 null', () {
+    expect(CudaPluginEp.acquireLease(), isNull);
+  });
+
   group('Windows', skip: Platform.isWindows ? null : '插件 EP 只在 Windows 上走', () {
     test('空目录 / 缺插件库：失败且不留半注册状态', () {
       final CudaRegistration empty = CudaPluginEp.register('  ');
@@ -104,7 +108,7 @@ void main() {
     final String? pluginDir = Platform.environment['ASR_CUDA_PLUGIN_DIR'];
     test(
         '真注册：设备数 > 0、availableAcceleratedProviders 含 cuda、'
-        '会话占位 → 关会话 → release 卸库并重置上下文、再建会话自动重装', () async {
+        '会话占位 / acquireLease → 关会话 → release 卸库并重置上下文、再建会话自动重装', () async {
       final CudaRegistration reg = CudaPluginEp.register(pluginDir!);
       expect(reg.ok, isTrue, reason: '${reg.error}');
       expect(reg.deviceCount, greaterThan(0));
@@ -118,13 +122,25 @@ void main() {
           'test/fixtures/greedy_tiny_decoder.onnx',
           providers: const <OnnxExecutionProvider>[OnnxExecutionProvider.cuda]);
       expect(CudaPluginEp.debugState().openCudaSessions, 1);
+      final CudaSessionLease? externalLease = CudaPluginEp.acquireLease();
+      expect(externalLease, isNotNull);
+      expect(CudaPluginEp.debugState().openCudaSessions, 2);
       expect(CudaPluginEp.release().refused, isTrue);
       await s.close();
+      expect(CudaPluginEp.debugState().openCudaSessions, 1);
+      expect(CudaPluginEp.release().refused, isTrue,
+          reason: '外部租约未释放时不能卸载 CUDA 插件');
+      externalLease!.dispose();
+      externalLease.dispose(); // 幂等
       expect(CudaPluginEp.debugState().openCudaSessions, 0);
       final CudaRelease released = CudaPluginEp.release();
       expect(released.released, isTrue);
       expect(released.contextReset, isTrue, reason: '${released.error}');
       expect(CudaPluginEp.isRegistered, isTrue, reason: '注册信息保留');
+      final CudaSessionLease? reloadedLease = CudaPluginEp.acquireLease();
+      expect(reloadedLease, isNotNull);
+      expect(CudaPluginEp.debugState().cudaLoaded, isTrue);
+      reloadedLease!.close();
       final OnnxSession again = await factory.createSession(
           'test/fixtures/greedy_tiny_decoder.onnx',
           providers: const <OnnxExecutionProvider>[OnnxExecutionProvider.cuda]);

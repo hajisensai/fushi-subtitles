@@ -209,6 +209,34 @@ void main() {
       expect(after.modelReady, isTrue);
       expect(after.variant, AsrEncoderVariant.int8);
     });
+
+    test('plan 透传显存预算与模型门槛（供 UI 展示显存不足原因）', () async {
+      const int budget7GiB = 7 * 1024 * 1024 * 1024;
+      final AsrTranscribePlan lowBudget = await mixed(
+        _ProbeFactory(
+          providers: const <OnnxExecutionProvider>{OnnxExecutionProvider.cuda},
+          budgetBytes: budget7GiB,
+        ),
+      ).plan(
+        language: AsrLanguage.french, // Omnilingual 1B，门槛 8 GiB
+        preference: AsrAccelerationPreference.auto,
+      );
+      expect(lowBudget.vramRequiredBytes, 8 * 1024 * 1024 * 1024);
+      expect(lowBudget.vramBudgetBytes, budget7GiB);
+      expect(lowBudget.recommendedVariant, AsrEncoderVariant.int8);
+
+      final AsrTranscribePlan noThreshold = await service(
+        _ProbeFactory(
+          providers: const <OnnxExecutionProvider>{OnnxExecutionProvider.cuda},
+          budgetBytes: budget7GiB,
+        ),
+      ).plan(
+        language: AsrLanguage.japanese, // cleanSpeech ReazonSpeech，无显存门槛
+        preference: AsrAccelerationPreference.auto,
+      );
+      expect(noThreshold.vramRequiredBytes, isNull);
+      expect(noThreshold.vramBudgetBytes, isNull);
+    });
   });
 
   group('jobIdFor：文件名 + 字节数 + 模型包 id（A7 纯函数守卫）', () {
