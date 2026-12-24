@@ -73,13 +73,17 @@ class FfiOnnxSession implements OnnxSession {
   /// 用磁盘模型文件路径建会话（走 `OrtApi.CreateSession`）。
   ///
   /// 优先按路径而不是 [create]（`CreateSessionFromArray`）：
-  /// - ORT 1.24.4 DirectML 在 `AddFreeDimensionOverrideByName`（静态 shape 桶）下，
-  ///   从内存数组建会话会在图优化 `SaveInitializedTensors` 阶段触发
-  ///   `!utils::HasExternalDataInMemory(tensor_proto)` 断言崩溃；按文件路径加载时
-  ///   ORT 持有真实 `model_path`，静态桶与外置权重（`model.onnx_data`）均能正常解析。
-  /// - 省掉将数百 MB 模型整份读入 Dart 堆再拷贝到 native 缓冲区的内存峰值。
+  /// - 省掉将数百 MB 模型（如 592 MB fp32 编码器）整份读入 Dart 堆再拷贝到 native
+  ///   缓冲区的内存峰值。
+  /// - ORT 持有真实 `model_path`，原生按同级目录解析外置权重（`model.onnx_data`）。
   /// - 跨平台 `ORTCHAR_T*`：Windows 编码为 UTF-16（`wchar_t*`），Unix 编码为 UTF-8
   ///   （`char*`），不依赖 ffigen 单平台生成的 `Pointer<WChar>` 签名。
+  ///
+  /// 注：ORT 1.24.4 DirectML 在 `AddFreeDimensionOverrideByName`（静态 shape 桶）下
+  /// 的 `SaveInitializedTensors !utils::HasExternalDataInMemory` 属于 ORT 上游回归
+  /// （microsoft/onnxruntime#29071，PR #29158 修复；NuGet DirectML 止步 1.24.4），
+  /// 与按路径或按数组加载无关；静态桶失败时由 `AsrStaticEncoderPool` 自动回落到
+  /// DirectML 动态会话。
   static FfiOnnxSession createFromFile(
     OrtRuntime runtime,
     String modelPath,

@@ -173,8 +173,7 @@ class FfiOnnxSessionFactory implements OnnxSessionFactory {
           callerThreads: intraOpNumThreads);
       intraOpNumThreads = tuning.threads;
       // 会话走 `CreateSession` 按文件路径加载，ORT 原生按 `modelPath` 所在目录解析
-      // 外置权重（`model.onnx_data`），且规避 ORT 1.24.4 DirectML 在静态桶优化下
-      // `CreateSessionFromArray` 触发的 `!utils::HasExternalDataInMemory` 崩溃。
+      // 外置权重（`model.onnx_data`），并省去整份模型读入 Dart 堆与 native 缓冲的拷贝。
       final Map<String, String> configEntries = <String, String>{
         ...tuning.entries,
       };
