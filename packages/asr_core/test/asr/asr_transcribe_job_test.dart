@@ -125,6 +125,29 @@ class _FakeDecoder implements AsrBatchDecoder {
   }
 }
 
+/// 模拟 NeMo GPU：不分桶，按最长段限制每批音频预算。
+class _BudgetDecoder extends _FakeDecoder implements AsrBatchShaper {
+  @override
+  int? bucketKeyFor(int longestSamples) => null;
+
+  @override
+  int batchCapFor(int longestSamples) => 6 * kAsrSampleRate ~/ longestSamples;
+}
+
+class _ShortFirstSegmenter extends _FakeSegmenter {
+  @override
+  Future<List<AsrSpeechSegment>> feed(AsrPcmChunk chunk) async => [
+        AsrSpeechSegment(
+          startSample: chunk.startSample,
+          samples: Float32List(kAsrSampleRate),
+        ),
+        AsrSpeechSegment(
+          startSample: chunk.startSample + kAsrSampleRate,
+          samples: Float32List(3 * kAsrSampleRate),
+        ),
+      ];
+}
+
 void main() {
   late Directory tmp;
   setUp(() async {
@@ -132,6 +155,36 @@ void main() {
   });
   tearDown(() async {
     if (tmp.existsSync()) await tmp.delete(recursive: true);
+  });
+
+  test('短段在前时按最长段判满，在块末检查点之前发出满批进度', () async {
+    final _BudgetDecoder decoder = _BudgetDecoder();
+    final AsrTranscribeJob job = AsrTranscribeJob(
+      jobDir: tmp,
+      audioPaths: const ['a.mp3'],
+      modelId: _kModelId,
+      pcm: _FakePcm({'a.mp3': 5000}),
+      segmenter: _ShortFirstSegmenter(),
+      decoder: decoder,
+      chunkSeconds: 5,
+      progressInterval: Duration.zero,
+    );
+    // [1 s, 3 s] 按 3 s 补齐后正好满 2 行。只看最终批大小无法区分
+    // 首次判满与块末兜底，检查第一条进度发出时检查点是否已推进。
+    int? firstResume;
+    await for (final event in job.run()) {
+      if (event is AsrTranscribeProgressEvent && firstResume == null) {
+        expect(event.progress.segmentsDone, 2);
+        final state = await AsrTranscribeJob.loadState(
+          tmp,
+          job.audioPaths,
+          modelId: _kModelId,
+        );
+        firstResume = state.resumeSamples.single;
+      }
+    }
+    expect(decoder.batchSizes, [2]);
+    expect(firstResume, 0);
   });
 
   test('两文件全程跑完：进度单调、检查点落盘、SRT 生成、时间按文件偏移', () async {

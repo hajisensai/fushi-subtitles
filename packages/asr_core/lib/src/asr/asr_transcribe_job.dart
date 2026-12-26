@@ -607,11 +607,6 @@ class AsrTranscribeJob {
             0,
             (int acc, AsrSpeechSegment s) => acc + s.samples.length,
           );
-      int longestPending() => pending.fold<int>(
-            0,
-            (int acc, AsrSpeechSegment s) =>
-                s.samples.length > acc ? s.samples.length : acc,
-          );
 
       /// 静态桶模式：下一批该取哪些段（不从 pending 移除）。pending 已按段长降序，
       /// 同桶的段连续；优先取**第一个攒满的桶**（整批 cap 行、零空行），[all] 时
@@ -640,15 +635,6 @@ class AsrTranscribeJob {
           start = end;
         }
         return all ? firstGroup : null;
-      }
-
-      bool enoughPending() {
-        if (pending.isEmpty) return false;
-        if (shaper?.batchCapFor(longestPending()) != null) {
-          return selectBucketBatch(all: false) != null;
-        }
-        return pending.length >= maxBatchSegments ||
-            pendingSamples() >= budgetSamples;
       }
 
       final AsrPipelinedDecoder? pipe =
@@ -681,6 +667,11 @@ class AsrTranscribeJob {
         if (shaper?.batchCapFor(pending.first.samples.length) != null) {
           return selectBucketBatch(all: all) ?? const <AsrSpeechSegment>[];
         }
+        if (!all &&
+            pending.length < maxBatchSegments &&
+            pendingSamples() < budgetSamples) {
+          return const <AsrSpeechSegment>[];
+        }
         final int take = pickBatchSize(
           pending,
           budgetSamples: budgetSamples,
@@ -692,6 +683,7 @@ class AsrTranscribeJob {
       /// 取下一批（从 pending 移除）。
       List<AsrSpeechSegment> takeBatch({required bool all}) {
         final List<AsrSpeechSegment> batch = selectBatch(all: all);
+        if (batch.isEmpty) return batch;
         final Set<AsrSpeechSegment> taken = Set<AsrSpeechSegment>.identity()
           ..addAll(batch);
         pending.removeWhere(taken.contains);
@@ -702,7 +694,9 @@ class AsrTranscribeJob {
       final AsrBatchPipeline? pipeline =
           pipe == null ? null : AsrBatchPipeline(pipe: pipe, commit: commit);
 
-      Future<void> drain({required bool all}) async {
+      /// 排序后再判满和取批，返回本轮是否发出了批次。
+      Future<bool> drain({required bool all}) async {
+        final int before = pending.length;
         // 按段长降序、按音频预算成批：encoder 按批内最长 pad、Loop 图每一步都
         // 带着整批算，长短混批的 padding 全是白付（2026-09-06 实测：英语朗读段
         // 普遍顶到 20 s 上限、日语对话段几秒一段，固定 32 段一批时 padding
@@ -712,10 +706,9 @@ class AsrTranscribeJob {
           (AsrSpeechSegment a, AsrSpeechSegment b) =>
               b.samples.length.compareTo(a.samples.length),
         );
-        while (!(_pauseRequested && _discardPending) &&
-            pending.isNotEmpty &&
-            (all || enoughPending())) {
+        while (!(_pauseRequested && _discardPending) && pending.isNotEmpty) {
           final List<AsrSpeechSegment> batch = takeBatch(all: all);
+          if (batch.isEmpty) break;
           if (pipeline == null) {
             await commit(batch, await decoder.decodeBatch(batch));
             continue;
@@ -723,6 +716,7 @@ class AsrTranscribeJob {
           await pipeline.submit(batch);
         }
         if (all) await pipeline?.flush();
+        return pending.length < before;
       }
 
       /// 检查点：最早一个**还没落盘**的段（攒批中 / 已提交流水线但未落盘的批）
@@ -762,9 +756,9 @@ class AsrTranscribeJob {
           pending.addAll(await segmenter.feed(chunk));
           await energy;
           lastEndSample = chunk.endSample;
-          // 块内按批解码并节流发进度。
-          while (!(_pauseRequested && _discardPending) && enoughPending()) {
-            await drain(all: false);
+          // 只发攒满的批，半批留到下一块继续攒。判满和取批共用同一次排序，
+          // 否则短段在前会高估行数上限，交错的同桶段也会被拆开。
+          if (await drain(all: false)) {
             final DateTime now = DateTime.now();
             if (now.difference(lastProgressAt) >= progressInterval) {
               lastProgressAt = now;
@@ -773,11 +767,10 @@ class AsrTranscribeJob {
               );
             }
           }
-          // 块结束：只发攒满的批，半批留到下一块继续攒——静态桶一批固定 N 行，
-          // 块末硬冲半批的空行是 2026-09-06 基线里 padding 2~3x 的最大来源
+          // 静态桶一批固定 N 行，块末硬冲半批的空行是 2026-09-06 基线里
+          // padding 2~3x 的最大来源
           // （30 分钟英语 331 段 / 18 批，平均 18 行占 32 行）。检查点取最早一个
           // 未落盘段的起点，恢复时从它重喂（见 [checkpointSample]）。
-          await drain(all: false);
           // 已提交流水线的批**不**在这里等它落盘：等 = 每块一个气泡（GPU 空转
           // + 下一块首批的特征没提前算；30 分钟 6 块 ≈ 0.5 s，7 小时 84 块
           // ≈ 8 s）。检查点由 [checkpointSample] 把未落盘批的起点也算进去，只是
