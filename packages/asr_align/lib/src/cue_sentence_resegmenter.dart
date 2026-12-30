@@ -65,7 +65,7 @@ class CueSentenceResegmenter {
   final double maxDensityRatio;
 
   /// 正文里的句末标点（与 `AsrCueBuilder.sentenceTerminators` 同源同义）。
-  static const String sentenceTerminators = '。！？!?…‥．.';
+  static const String sentenceTerminators = '。！？!?…‥．.।॥';
 
   CueResegmentResult resegment({
     required List<EpubSection> sections,

@@ -57,7 +57,7 @@ fn is_dart_whitespace(u: u16) -> bool {
 }
 
 /// 句末字符：句号类、闭引号 / 闭括号。省略号与破折号不算（「だが──」常接下文）。
-const TERMINATORS: [u16; 13] = [
+const TERMINATORS: [u16; 15] = [
     0x3002, // 。
     0xFF01, // ！
     0xFF1F, // ？
@@ -71,6 +71,8 @@ const TERMINATORS: [u16; 13] = [
     0x3015, // 〕
     0x3009, // 〉
     0x300B, // 》
+    0x0964, // ।
+    0x0965, // ॥
 ];
 
 fn is_latin_letter(c: u16) -> bool {
@@ -118,6 +120,10 @@ fn is_spoken(c: u32) -> bool {
         || (0xFF41..=0xFF5A).contains(&c)
         || (0xFF66..=0xFF9D).contains(&c)
         || (0x20000..=0x2FFFF).contains(&c)
+        || (0x0904..=0x0939).contains(&c)
+        || (0x0958..=0x0961).contains(&c)
+        || (0x0966..=0x096F).contains(&c)
+        || (0x0972..=0x097F).contains(&c)
 }
 
 /// 字速分档用的字数：字母、数字（含全角）、假名、汉字；标点与空白不算。按码点数
@@ -391,5 +397,16 @@ mod tests {
             ]),
             0
         );
+    }
+
+    #[test]
+    fn devanagari_terminators_and_spoken_chars() {
+        assert!(is_sentence_end(&u("नमस्ते।")));
+        assert!(is_sentence_end(&u("ठीक है॥")));
+        assert!(is_sentence_end(&u("नमस्ते।\u{3000}")));
+        assert!(!is_sentence_end(&u("नमस्ते,")));
+        // Base letters (incl. precomposed nukta & digits) count; combining marks/halant/danda do not.
+        assert_eq!(spoken_char_count(&u("नमस्ते दुनिया।")), 7);
+        assert_eq!(spoken_char_count(&u("क़िताब \u{0958} ॲप ०१२३४५६७८९॥॰")), 16);
     }
 }

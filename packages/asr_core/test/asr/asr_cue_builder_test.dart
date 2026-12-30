@@ -421,4 +421,106 @@ void main() {
       expect(srt.startsWith('1\n00:00:00,600'), isTrue);
     });
   });
+
+  group('天城文切句与音节安全边界', () {
+    final RegExp leadingMark = RegExp(r'^\p{M}', unicode: true);
+
+    test('danda (।) 与 double danda (॥) 切句，纯天城文标点 cue 丢弃', () {
+      final AsrTranscribedSegment seg = _seg(
+        startMs: 0,
+        endMs: 6000,
+        text: 'नमस्ते। ठीक है॥',
+        times: List<int>.generate(15, (int i) => 200 + i * 200),
+      );
+      final List<AsrCue> cues = builder.build(<AsrTranscribedSegment>[seg]);
+      expect(cues.map((AsrCue c) => c.text), <String>['नमस्ते।', 'ठीक है॥']);
+
+      final AsrTranscribedSegment punctOnly = _seg(
+        startMs: 0,
+        endMs: 2000,
+        text: '।॥॰',
+        times: <int>[100, 200, 300],
+      );
+      expect(builder.build(<AsrTranscribedSegment>[punctOnly]), isEmpty);
+      expect(AsrCueBuilder.endsWithTerminator('नमस्ते।'), isTrue);
+      expect(AsrCueBuilder.endsWithTerminator('ठीक॥'), isTrue);
+    });
+
+    test('间隙切句不会落在组合符号之前或 halant (्) 之后', () {
+      // 'क' + '्' + 'ष' + 'ा'：两处大间隙都落在音节内部，不能切开。
+      final AsrTranscribedSegment conjunct = _seg(
+        startMs: 0,
+        endMs: 8000,
+        text: 'क्षा',
+        times: <int>[100, 1500, 3000, 4500],
+      );
+      final List<AsrCue> cues =
+          builder.build(<AsrTranscribedSegment>[conjunct]);
+      expect(cues, hasLength(1));
+      expect(cues.single.text, 'क्षा');
+    });
+
+    test('超长无标点天城文优先在 ASCII 空格处切开且不劈开音节', () {
+      // 中段最大间隙落在 'किताब' 的 'त'|'ा'（不安全），次大间隙在 ASCII 空格处。
+      final List<String> tokens =
+          'यह एक किताब है जो बहुत अच्छी है'.split('');
+      final List<int> times = <int>[];
+      int t = 0;
+      for (int i = 0; i < tokens.length; i++) {
+        if (i == 9) {
+          t += 2000; // 'त' -> 'ा'（不安全）
+        } else if (tokens[i] == ' ') {
+          t += 900; // 空格边界（安全且优先）
+        } else {
+          t += 400;
+        }
+        times.add(t);
+      }
+      final AsrTranscribedSegment seg = AsrTranscribedSegment(
+        audioFileIndex: 0,
+        startMs: 0,
+        endMs: t + 1000,
+        tokens: tokens,
+        tokenTimesMs: times,
+      );
+      const AsrCueBuilder tight = AsrCueBuilder(
+        gapSplitMs: 5000,
+        maxCueMs: 6000,
+      );
+      final List<AsrCue> cues = tight.build(<AsrTranscribedSegment>[seg]);
+      expect(cues.length, greaterThan(1));
+      for (final AsrCue c in cues) {
+        expect(leadingMark.hasMatch(c.text), isFalse, reason: c.text);
+        expect(c.text.endsWith('\u094D'), isFalse, reason: c.text);
+      }
+      // 不会把 'किताब' 切开。
+      expect(
+        cues.any((AsrCue c) => c.text.contains('किताब')),
+        isTrue,
+        reason: cues.map((AsrCue c) => c.text).join(' | '),
+      );
+    });
+
+    test('中段全是不可切音节边界时停止拆分（不死循环）', () {
+      final List<String> tokens = List<String>.generate(
+        8,
+        (int i) => i.isEven ? 'क' : '्',
+      );
+      final List<int> times = List<int>.generate(8, (int i) => i * 2000);
+      final AsrTranscribedSegment seg = AsrTranscribedSegment(
+        audioFileIndex: 0,
+        startMs: 0,
+        endMs: 16000,
+        tokens: tokens,
+        tokenTimesMs: times,
+      );
+      const AsrCueBuilder tight = AsrCueBuilder(
+        gapSplitMs: 5000,
+        maxCueMs: 4000,
+      );
+      final List<AsrCue> cues = tight.build(<AsrTranscribedSegment>[seg]);
+      expect(cues, hasLength(1));
+      expect(cues.single.text, tokens.join());
+    });
+  });
 }

@@ -86,7 +86,23 @@ const Set<int> _terminators = <int>{
   0x21, // !
   0x3F, // ?
   0x2026, // …
+  0x0964, // ।
+  0x0965, // ॥
 };
+
+final RegExp _combiningMark = RegExp(r'^\p{M}', unicode: true);
+
+bool _isSafeRuneCut(List<int> text, int k) {
+  if (k <= 0 || k >= text.length) return false;
+  final int next = text[k];
+  if (_isSpace(next)) return true;
+  if (_combiningMark.hasMatch(String.fromCharCode(next))) return false;
+  if (text[k - 1] == 0x094D) return false;
+  return true;
+}
+
+bool _isAsciiSpaceCut(List<int> text, int k) =>
+    k > 0 && k < text.length && (text[k] == 0x20 || text[k - 1] == 0x20);
 
 /// 紧随句末时并进前一句的闭合符号。
 const Set<int> _closingMarks = <int>{
@@ -387,16 +403,44 @@ List<int> _pauseCut(
     wpos += timing.tokens[i].trim().runes.length;
   }
   if (text.length < 2) return const <int>[];
-  int k = 1;
-  int bestDist = (map[1] - wpos).abs();
-  for (int x = 2; x < text.length; x++) {
+  int k = -1;
+  int bestDist = 0x7fffffff;
+  for (int x = 1; x < text.length; x++) {
+    if (!_isSafeRuneCut(text, x)) continue;
     final int d = (map[x] - wpos).abs();
     if (d < bestDist) {
       bestDist = d;
       k = x;
     }
   }
-  if (k < options.minPieceChars || k > text.length - options.minPieceChars) {
+  if (k < 0) return const <int>[];
+  final int minCut = options.minPieceChars;
+  final int maxCut = text.length - options.minPieceChars;
+  // 若最近的安全切点落在词中，优先挪到同一词两侧最近的合法 ASCII 空格边界。
+  if (!_isAsciiSpaceCut(text, k)) {
+    int left = k;
+    while (left > 0 && text[left - 1] != 0x20) {
+      left--;
+    }
+    int right = k;
+    while (right < text.length && text[right] != 0x20) {
+      right++;
+    }
+    final int? leftCut =
+        left > 0 && left >= minCut && left <= maxCut ? left : null;
+    final int? rightCut =
+        right < text.length && right >= minCut && right <= maxCut
+            ? right
+            : null;
+    if (leftCut != null && rightCut != null) {
+      k = (k - leftCut) <= (rightCut - k) ? leftCut : rightCut;
+    } else if (leftCut != null) {
+      k = leftCut;
+    } else if (rightCut != null) {
+      k = rightCut;
+    }
+  }
+  if (k < minCut || k > maxCut) {
     return const <int>[];
   }
   return <int>[k];

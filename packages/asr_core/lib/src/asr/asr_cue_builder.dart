@@ -76,6 +76,36 @@ List<int>? _relativeEnds(List<int>? ends, Iterable<int> idx, int base) =>
             idx.map((int i) => math.max(0, ends[i] - base)));
 
 final RegExp _nonSpoken = RegExp(r'[\s\p{P}\p{S}]', unicode: true);
+final RegExp _combiningMark = RegExp(r'^\p{M}', unicode: true);
+
+bool _isBoundarySpace(int rune) =>
+    rune == 0x20 ||
+    (rune >= 0x09 && rune <= 0x0D) ||
+    rune == 0xA0 ||
+    rune == 0x3000;
+
+/// 两个相邻 token 之间是否允许切开：不能落在组合符号（`\p{M}`）之前或天城文
+/// halant（`U+094D`）之后；空白字符天然结束音节，允许切开。
+bool _isSafeTokenBoundary(List<String> tokens, int prevIdx, int nextIdx) {
+  int p = prevIdx;
+  while (p >= 0 && tokens[p].isEmpty) {
+    p--;
+  }
+  int n = nextIdx;
+  while (n < tokens.length && tokens[n].isEmpty) {
+    n++;
+  }
+  if (p < 0 || n >= tokens.length) return true;
+  final String prev = tokens[p];
+  final String next = tokens[n];
+  if (_isBoundarySpace(next.runes.first)) return true;
+  if (_combiningMark.hasMatch(next)) return false;
+  if (prev.runes.last == 0x094D) return false;
+  return true;
+}
+
+bool _isAsciiSpaceBoundary(List<String> tokens, int prevIdx, int nextIdx) =>
+    tokens[prevIdx].endsWith(' ') || tokens[nextIdx].startsWith(' ');
 
 /// 转录段 → cue 的纯函数构造器。
 class AsrCueBuilder {
@@ -115,6 +145,8 @@ class AsrCueBuilder {
     '‥',
     '．',
     '.',
+    '।',
+    '॥',
   };
 
   /// 紧随句末标点时并入前句的闭合符号。
@@ -152,7 +184,7 @@ class AsrCueBuilder {
 
   /// 只由这些字符组成的 cue 不产出（纯标点/空白）。
   static final RegExp _punctOnly = RegExp(
-    r'^[\s、。！？!?…‥．.,，「」『』（）()【】〔〕《》〈〉"”’・ー〜~\-]*$',
+    r'^[\s、。！？!?…‥．.,，「」『』（）()【】〔〕《》〈〉"”’・ー〜~\-\u0964\u0965\u0970]*$',
   );
 
   /// token 是否以句末标点收尾。字符级词表下 token 就是那个标点；BPE 词表下
@@ -343,7 +375,9 @@ class AsrCueBuilder {
       final List<(int, int)> groups = <(int, int)>[];
       int from = 0;
       for (int k = 1; k <= tokens.length; k++) {
-        if (k == tokens.length || times[k] - times[k - 1] > silenceSplitMs) {
+        if (k == tokens.length ||
+            (times[k] - times[k - 1] > silenceSplitMs &&
+                _isSafeTokenBoundary(tokens, k - 1, k))) {
           if (k > from) groups.add((from, k));
           from = k;
         }
@@ -452,9 +486,10 @@ class AsrCueBuilder {
     final int n = seg.tokens.length;
     for (int i = 0; i < n; i++) {
       final String tok = seg.tokens[i];
-      // 间隙切：与上一 token 距离过大，先封上一句。
+      // 间隙切：与上一 token 距离过大且不在音节内部，先封上一句。
       if (current.isNotEmpty &&
-          seg.tokenTimesMs[i] - seg.tokenTimesMs[current.last] > gapSplitMs) {
+          seg.tokenTimesMs[i] - seg.tokenTimesMs[current.last] > gapSplitMs &&
+          _isSafeTokenBoundary(seg.tokens, current.last, i)) {
         sentences.add(current);
         current = <int>[];
       }
@@ -497,18 +532,27 @@ class AsrCueBuilder {
       out.add(s);
       return;
     }
-    // 只在中段 [25%, 75%) 找最大间隙，避免切出一头一尾的碎片。
+    // 只在中段 [25%, 75%) 找安全边界上的最大间隙，并优先 ASCII 空格边界。
     final int lo = s.length ~/ 4;
     final int hi = (s.length * 3) ~/ 4;
-    int bestAt = -1;
-    int bestGap = -1;
+    int bestSpaceAt = -1;
+    int bestSpaceGap = -1;
+    int bestSafeAt = -1;
+    int bestSafeGap = -1;
     for (int k = lo; k < hi && k + 1 < s.length; k++) {
+      if (!_isSafeTokenBoundary(seg.tokens, s[k], s[k + 1])) continue;
       final int gap = seg.tokenTimesMs[s[k + 1]] - seg.tokenTimesMs[s[k]];
-      if (gap > bestGap) {
-        bestGap = gap;
-        bestAt = k;
+      if (_isAsciiSpaceBoundary(seg.tokens, s[k], s[k + 1])) {
+        if (gap > bestSpaceGap) {
+          bestSpaceGap = gap;
+          bestSpaceAt = k;
+        }
+      } else if (gap > bestSafeGap) {
+        bestSafeGap = gap;
+        bestSafeAt = k;
       }
     }
+    final int bestAt = bestSpaceAt >= 0 ? bestSpaceAt : bestSafeAt;
     if (bestAt < 0) {
       out.add(s);
       return;

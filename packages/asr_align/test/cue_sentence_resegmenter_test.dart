@@ -410,5 +410,33 @@ void main() {
       expect(out.result.matches[1].matched, isFalse);
       expect(out.result.matchedCues, 2);
     });
+
+    test('天城文 danda (।) 与 double danda (॥) 在正文中作为句界切开', () {
+      const String hindiBook = 'नमस्ते। दुनिया॥ ठीक';
+      final String norm = AudioTextNormalizer.normalize(hindiBook);
+      final int firstEnd = AudioTextNormalizer.normalize('नमस्ते').length;
+      final int secondEnd =
+          AudioTextNormalizer.normalize('नमस्तेदुनिया').length;
+      final List<String> toks = 'नमस्तेदुनियाठीक'.split('');
+      final List<int> times = <int>[
+        for (int i = 0; i < firstEnd; i++) 100 + i * 100,
+        for (int i = firstEnd; i < secondEnd; i++) 2000 + (i - firstEnd) * 100,
+        for (int i = secondEnd; i < toks.length; i++)
+          4000 + (i - secondEnd) * 100,
+      ];
+      final CueResegmentResult out = _r.resegment(
+        sections: book(hindiBook),
+        cues: <AlignCue>[
+          _cue(0, norm, start: 0, end: 6000, times: times, tokens: toks),
+        ],
+        result: _result(<CueMatch>[_hit(0, 0, norm.length)]),
+      );
+      expect(out.stats.boundariesAdded, 2);
+      expect(out.cues.map((AlignCue c) => c.text), <String>[
+        'नमस्ते',
+        'दुनिया',
+        'ठीक',
+      ]);
+    });
   });
 }
