@@ -11,8 +11,8 @@ const String _minimalPackJson = '''
 {
   "packs": [
     {
-      "id": "my-hindi-zipformer",
-      "languages": ["hi"],
+      "id": "my-swahili-zipformer",
+      "languages": ["sw"],
       "files": [
         {"fileName": "encoder.onnx", "url": "https://example.invalid/e.onnx",
          "expectedBytes": 1, "role": "encoderInt8"},
@@ -37,8 +37,8 @@ void main() {
   tearDown(() => asrModelRegistry = AsrModelRegistry.builtin());
 
   group('内置注册表', () {
-    test('认得 17 种内置语言，且每种恰有一个包', () {
-      expect(builtin.languages, hasLength(17));
+    test('认得 18 种内置语言，且每种恰有一个包', () {
+      expect(builtin.languages, hasLength(18));
       for (final AsrLanguage language in AsrLanguage.values) {
         expect(builtin.packForLanguage(language), isNotNull,
             reason: '${language.tag} 没有包');
@@ -82,13 +82,13 @@ void main() {
       final AsrModelRegistry custom =
           AsrModelRegistry.fromJson(jsonDecode(_minimalPackJson));
       final AsrModelPack pack = custom.packs.single;
-      expect(pack.id, 'my-hindi-zipformer');
+      expect(pack.id, 'my-swahili-zipformer');
       expect(pack.architecture, AsrModelArchitecture.transducer);
       expect(pack.indexType, AsrIndexType.int64);
       expect(pack.decoderContextSize, 2);
       expect(pack.blankToken, '<blk>');
-      expect(pack.displayName, 'my-hindi-zipformer', reason: '缺省取 id');
-      expect(pack.languages.single.tag, 'hi');
+      expect(pack.displayName, 'my-swahili-zipformer', reason: '缺省取 id');
+      expect(pack.languages.single.tag, 'sw');
       // 缺省 transducer 形态下 filesFor 能凑齐一套 int8 文件。
       expect(pack.filesFor(AsrEncoderVariant.int8), hasLength(5));
     });
@@ -164,13 +164,13 @@ void main() {
     });
 
     test('装上自带清单后 AsrLanguage.fromTag 认得新语言', () {
-      expect(AsrLanguage.fromTag('hi'), isNull, reason: '内置表里没有印地语');
+      expect(AsrLanguage.fromTag('sw'), isNull, reason: '内置表里没有斯瓦希里语');
       asrModelRegistry = builtin.mergedWith(
         AsrModelRegistry.fromJson(jsonDecode(_minimalPackJson)),
       );
-      final AsrLanguage? hindi = AsrLanguage.fromTag('hi');
-      expect(hindi, isNotNull);
-      expect(asrModelPackFor(hindi!).id, 'my-hindi-zipformer');
+      final AsrLanguage? swahili = AsrLanguage.fromTag('sw');
+      expect(swahili, isNotNull);
+      expect(asrModelPackFor(swahili!).id, 'my-swahili-zipformer');
       // 内置语言照旧。
       expect(AsrLanguage.fromTag('ja'), AsrLanguage.japanese);
       expect(asrModelPackFor(AsrLanguage.japanese).id, kAsrJapanesePack.id);
@@ -216,7 +216,7 @@ void main() {
         dataRoot: tmp,
         environment: const <String, String>{},
       );
-      expect(r.packById('my-hindi-zipformer'), isNotNull);
+      expect(r.packById('my-swahili-zipformer'), isNotNull);
       expect(r.packs, hasLength(kAsrModelPacks.length + 1));
     });
 
@@ -238,7 +238,7 @@ void main() {
         dataRoot: tmp,
         environment: <String, String>{'ASR_MODELS_MANIFEST': f.path},
       );
-      expect(r.packById('my-hindi-zipformer'), isNotNull);
+      expect(r.packById('my-swahili-zipformer'), isNotNull);
     });
   });
 }

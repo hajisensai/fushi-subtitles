@@ -2,9 +2,9 @@
 /// 预期字节数、角色，以及该包与通用解码路径的两个契约参数（decoder 上下文长度、
 /// 索引张量整型）。
 ///
-/// 17 种界面语言各有一个包服务。前 8 种是 sherpa-onnx / icefall 导出的非流式
+/// 18 种界面语言各有一个包服务。前 8 种是 sherpa-onnx / icefall 导出的非流式
 /// zipformer2 RNN-T，IO **名称**完全同构（见 `asr_types.dart` 文件头），差异只在
-/// 词表与两个契约参数；其余 9 种（de / es / fr / it / nl / pt / tr / id / ar）共用
+/// 词表与两个契约参数；其余 10 种（de / es / fr / it / nl / pt / tr / id / ar / hi）共用
 /// Meta Omnilingual ASR 1B CTC（[AsrModelArchitecture.ctc]，原始波形输入）。每个
 /// 包的 IO 都已用 `onnx` 逐文件核实（2026-09-06，`inspect_models.py`）：
 ///
@@ -18,7 +18,7 @@
 /// | ru | zipformer-ru-2025-04-20 | BPE 500 小写 | 2 | int64 | int8 仓库不含 int8 decoder，两变体共用 fp32 decoder |
 /// | vi | zipformer-vi-2025-04-20 | BPE 2000 全大写 | 2 | int64 | 同上 |
 /// | th | GigaSpeech 2 泰语 zipformer（2024-06-20） | BPE 2000 | 2 | int64 | icefall 仓库 `exp/` 里的导出 |
-/// | 其余 9 种 | Omnilingual ASR 1B CTC v2（2026-02-05） | 字符级 10288，blank=`<s>` | — | — | `x[N,num_samples]` → `logits[N,T,10288]`，20 ms/帧；fp32 3.9 GB 外置权重走 GPU（≥ 8 GiB 显存），int8 1 GB 走 CPU |
+/// | 其余 10 种 | Omnilingual ASR 1B CTC v2（2026-02-05） | 字符级 10288，blank=`<s>` | — | — | `x[N,num_samples]` → `logits[N,T,10288]`，20 ms/帧；fp32 3.9 GB 外置权重走 GPU（≥ 8 GiB 显存），int8 1 GB 走 CPU |
 ///
 /// 真机核对（2026-09-06，RTX 5090，各包自带 test wav，CPU int8 / GPU DirectML 两条
 /// 路径）：韩语逐字命中参考；泰语除一个外来词外一致；越/俄/粤/中读出完整句子；
@@ -137,8 +137,8 @@ const List<AsrAudioProfile> kAsrPackAudioProfiles = <AsrAudioProfile>[
 /// （与界面语言选择器同一惯例，`FushiLocalisations.localeNames`），不走 i18n。
 ///
 /// **不是 enum**：用户可以自带模型包（`AsrModelRegistry`），而自带包的语言未必在
-/// 我们内置的 17 种里。封闭枚举会逼出一个 `AsrLanguage.custom` 特例分支——那是
-/// 数据结构错了。这里是个带 [tag] 的值类型，内置 17 种是 static const 实例，
+/// 我们内置的 18 种里。封闭枚举会逼出一个 `AsrLanguage.custom` 特例分支——那是
+/// 数据结构错了。这里是个带 [tag] 的值类型，内置 18 种是 static const 实例，
 /// 用法（`AsrLanguage.japanese` / `AsrLanguage.values` / `==`）与 enum 时期逐字
 /// 相同，自带包的语言只是多几个实例。
 @immutable
@@ -159,7 +159,7 @@ class AsrLanguage {
   static const AsrLanguage russian = AsrLanguage('ru', 'Русский');
   static const AsrLanguage vietnamese = AsrLanguage('vi', 'Tiếng Việt');
   static const AsrLanguage thai = AsrLanguage('th', 'ไทย');
-  // 以下 9 种走 Omnilingual CTC 包（[kAsrOmnilingualPack]）。
+  // 以下 10 种走 Omnilingual CTC 包（[kAsrOmnilingualPack]）。
   static const AsrLanguage german = AsrLanguage('de', 'Deutsch');
   static const AsrLanguage spanish = AsrLanguage('es', 'Español');
   static const AsrLanguage french = AsrLanguage('fr', 'Français');
@@ -169,13 +169,14 @@ class AsrLanguage {
   static const AsrLanguage turkish = AsrLanguage('tr', 'Türkçe');
   static const AsrLanguage indonesian = AsrLanguage('id', 'Bahasa Indonesia');
   static const AsrLanguage arabic = AsrLanguage('ar', 'العربية');
+  static const AsrLanguage hindi = AsrLanguage('hi', 'हिन्दी');
 
-  /// 内置的 17 种（顺序即 UI 展示顺序：8 个 transducer 包在前，9 个
+  /// 内置的 18 种（顺序即 UI 展示顺序：8 个 transducer 包在前，10 个
   /// Omnilingual 语言在后）。**不含**用户自带包的语言，那些看 [registered]。
   static const List<AsrLanguage> values = <AsrLanguage>[
     japanese, english, mandarin, cantonese, korean, russian, vietnamese, thai,
     german, spanish, french, italian, dutch, portuguese, turkish, indonesian,
-    arabic,
+    arabic, hindi,
   ];
 
   /// 当前注册表（内置 + 用户清单）认得的全部语言。
@@ -184,7 +185,7 @@ class AsrLanguage {
   /// 由标签反查**当前注册表里**的语言；不认识的标签返回 null（调用方自己定兜底）。
   ///
   /// 判据是注册表而不是 [values]：自带包注册进来的语言也该能按标签选中。没有装
-  /// 用户清单时结果与内置 17 种逐字相同。
+  /// 用户清单时结果与内置 18 种逐字相同。
   static AsrLanguage? fromTag(String? tag) {
     if (tag == null) return null;
     for (final AsrLanguage l in registered) {
@@ -225,6 +226,7 @@ class AsrLanguage {
           .any((String s) => cantoneseSubtags.contains(s));
       return isCantonese ? cantonese : mandarin;
     }
+    if (primary == 'hin') return hindi;
     return fromTag(primary);
   }
 }
@@ -1153,7 +1155,7 @@ const AsrModelPack kAsrThaiPack = AsrModelPack(
   ],
 );
 
-// ── 其余 9 种界面语言：Meta Omnilingual ASR 1B CTC v2（1600+ 语言） ─────────
+// ── 其余 10 种界面语言：Meta Omnilingual ASR 1B CTC v2（1600+ 语言） ─────────
 //
 // 输入原始波形 `x[N, num_samples]` f32（逐段零均值单位方差归一化，同 sherpa-onnx
 // `OfflineOmnilingualAsrCtcModel::NormalizeFeatures`），输出 `logits[N, num_frames,
@@ -1182,6 +1184,7 @@ const AsrModelPack kAsrOmnilingualPack = AsrModelPack(
     AsrLanguage.turkish,
     AsrLanguage.indonesian,
     AsrLanguage.arabic,
+    AsrLanguage.hindi,
   ],
   id: 'omnilingual-asr-1b-ctc-v2',
   displayName: 'Omnilingual ASR 1B (CTC, 1600+ languages)',
@@ -1337,7 +1340,7 @@ const List<AsrModelPack> kAsrOptionalModelPacks = <AsrModelPack>[
 /// 所以**专用包排在同语言通用包之前**：Parakeet 日语只在混音素材上参选，排在
 /// ReazonSpeech 前面才能在视频上胜出，有声书则跳过它落到 ReazonSpeech。
 /// 通用的 transducer 包与 [AsrLanguage.values] 前 8 项同序，Omnilingual 包兜住
-/// 其余 9 种。
+/// 其余 10 种。
 const List<AsrModelPack> kAsrModelPacks = <AsrModelPack>[
   kAsrParakeetJapanesePack,
   kAsrJapanesePack,
@@ -1372,7 +1375,7 @@ AsrModelPack asrModelPackFor(AsrLanguage language, {AsrAudioProfile? profile}) {
   if (pack == null) {
     throw StateError(
       '当前模型注册表里没有服务 ${language.tag} 的包；'
-      '内置 17 语言之外的语言需要用 --models 提供清单',
+      '内置 18 语言之外的语言需要用 --models 提供清单',
     );
   }
   return pack;
