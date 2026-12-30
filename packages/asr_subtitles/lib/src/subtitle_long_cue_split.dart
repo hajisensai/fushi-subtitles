@@ -39,7 +39,8 @@
 ///   保留原型「夹紧后仍在 cue 内就留」的口径。
 library;
 
-import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
+import 'package:fushi_asr_core/asr_core.dart'
+    show AsrCueBuilder, AsrCueTokenTiming;
 
 import 'subtitle_format.dart';
 
@@ -90,16 +91,10 @@ const Set<int> _terminators = <int>{
   0x0965, // ॥
 };
 
-final RegExp _combiningMark = RegExp(r'^\p{M}', unicode: true);
-
-bool _isSafeRuneCut(List<int> text, int k) {
-  if (k <= 0 || k >= text.length) return false;
-  final int next = text[k];
-  if (_isSpace(next)) return true;
-  if (_combiningMark.hasMatch(String.fromCharCode(next))) return false;
-  if (text[k - 1] == 0x094D) return false;
-  return true;
-}
+bool _isSafeRuneCut(List<int> text, int k) =>
+    k > 0 &&
+    k < text.length &&
+    AsrCueBuilder.isSafeRuneBoundary(text[k - 1], text[k]);
 
 bool _isAsciiSpaceCut(List<int> text, int k) =>
     k > 0 && k < text.length && (text[k] == 0x20 || text[k - 1] == 0x20);
@@ -119,20 +114,13 @@ const Set<int> _closingMarks = <int>{
   0x2019, // ’
 };
 
-/// 码点是否空白（与 `String.trim` 同一口径够用：ASCII 空白、全角空格、NBSP）。
-bool _isSpace(int rune) =>
-    rune == 0x20 ||
-    (rune >= 0x09 && rune <= 0x0D) ||
-    rune == 0x3000 ||
-    rune == 0xA0;
-
 int _trimmedLength(List<int> runes, int from, int to) {
   int a = from;
   int b = to;
-  while (a < b && _isSpace(runes[a])) {
+  while (a < b && AsrCueBuilder.isBoundarySpace(runes[a])) {
     a++;
   }
-  while (b > a && _isSpace(runes[b - 1])) {
+  while (b > a && AsrCueBuilder.isBoundarySpace(runes[b - 1])) {
     b--;
   }
   return b - a;
@@ -406,17 +394,15 @@ List<int> _pauseCut(
   int k = -1;
   int bestDist = 0x7fffffff;
   for (int x = 1; x < text.length; x++) {
-    if (!_isSafeRuneCut(text, x)) continue;
     final int d = (map[x] - wpos).abs();
-    if (d < bestDist) {
-      bestDist = d;
-      k = x;
-    }
+    if (d >= bestDist) continue;
+    if (!_isSafeRuneCut(text, x)) continue;
+    bestDist = d;
+    k = x;
   }
   if (k < 0) return const <int>[];
   final int minCut = options.minPieceChars;
   final int maxCut = text.length - options.minPieceChars;
-  // 若最近的安全切点落在词中，优先挪到同一词两侧最近的合法 ASCII 空格边界。
   if (!_isAsciiSpaceCut(text, k)) {
     int left = k;
     while (left > 0 && text[left - 1] != 0x20) {
@@ -426,8 +412,12 @@ List<int> _pauseCut(
     while (right < text.length && text[right] != 0x20) {
       right++;
     }
-    final int? leftCut =
-        left > 0 && left >= minCut && left <= maxCut ? left : null;
+    final int? leftCut = left > 0 &&
+            left >= minCut &&
+            left <= maxCut &&
+            _isSafeRuneCut(text, left)
+        ? left
+        : null;
     final int? rightCut =
         right < text.length && right >= minCut && right <= maxCut
             ? right

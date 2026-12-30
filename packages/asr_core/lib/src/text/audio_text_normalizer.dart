@@ -32,9 +32,11 @@ class AudioTextNormalizer {
     // 全角字母数字 → ASCII（共享原语整段平移；白名单已排除全角标点段，
     // 与旧的分段平移逐码点等价）。
     int out = fullwidthAsciiToHalfwidth(cp);
-    // 天城文数字 ०..९ → ASCII 0..9（与全角数字同口径）。
-    if (out >= 0x0966 && out <= 0x096F) {
-      out -= 0x0936;
+    const int devanagariZero = 0x0966;
+    const int devanagariNine = 0x096F;
+    const int asciiZero = 0x30;
+    if (out >= devanagariZero && out <= devanagariNine) {
+      out = asciiZero + (out - devanagariZero);
     }
     if (out >= 0x41 && out <= 0x5A) {
       out += 0x20; // A-Z → a-z（含全角大写折成半角后的）

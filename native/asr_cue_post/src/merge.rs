@@ -405,7 +405,6 @@ mod tests {
         assert!(is_sentence_end(&u("ठीक है॥")));
         assert!(is_sentence_end(&u("नमस्ते।\u{3000}")));
         assert!(!is_sentence_end(&u("नमस्ते,")));
-        // Base letters (incl. precomposed nukta & digits) count; combining marks/halant/danda do not.
         assert_eq!(spoken_char_count(&u("नमस्ते दुनिया।")), 7);
         assert_eq!(spoken_char_count(&u("क़िताब \u{0958} ॲप ०१२३४५६७८९॥॰")), 16);
     }
