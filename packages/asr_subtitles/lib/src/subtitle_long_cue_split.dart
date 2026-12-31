@@ -99,6 +99,8 @@ bool _isSafeRuneCut(List<int> text, int k) =>
 bool _isAsciiSpaceCut(List<int> text, int k) =>
     k > 0 && k < text.length && (text[k] == 0x20 || text[k - 1] == 0x20);
 
+bool _isDevanagariRune(int rune) => rune >= 0x0900 && rune <= 0x097F;
+
 /// 紧随句末时并进前一句的闭合符号。
 const Set<int> _closingMarks = <int>{
   0x300D, // 」
@@ -403,7 +405,11 @@ List<int> _pauseCut(
   if (k < 0) return const <int>[];
   final int minCut = options.minPieceChars;
   final int maxCut = text.length - options.minPieceChars;
-  if (!_isAsciiSpaceCut(text, k)) {
+  if (k < minCut || k > maxCut) {
+    return const <int>[];
+  }
+  if (!_isAsciiSpaceCut(text, k) &&
+      (_isDevanagariRune(text[k - 1]) || _isDevanagariRune(text[k]))) {
     int left = k;
     while (left > 0 && text[left - 1] != 0x20) {
       left--;
@@ -429,9 +435,6 @@ List<int> _pauseCut(
     } else if (rightCut != null) {
       k = rightCut;
     }
-  }
-  if (k < minCut || k > maxCut) {
-    return const <int>[];
   }
   return <int>[k];
 }

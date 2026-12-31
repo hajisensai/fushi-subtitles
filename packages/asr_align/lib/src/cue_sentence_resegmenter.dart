@@ -674,7 +674,16 @@ class _SectionGaps {
         sentence =
             CueSentenceResegmenter.sentenceTerminators.contains(between[k]);
       }
-      kinds[p] = sentence ? _GapKind.sentence : _GapKind.soft;
+      bool joinerOnly = !sentence;
+      for (int k = 0; k < between.length && joinerOnly; k++) {
+        final int u = between.codeUnitAt(k);
+        joinerOnly = u == 0x200C || u == 0x200D;
+      }
+      kinds[p] = sentence
+          ? _GapKind.sentence
+          : joinerOnly
+              ? _GapKind.none
+              : _GapKind.soft;
     }
     return _SectionGaps._(norm, kinds);
   }

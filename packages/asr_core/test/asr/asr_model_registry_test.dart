@@ -176,6 +176,23 @@ void main() {
       expect(asrModelPackFor(AsrLanguage.japanese).id, kAsrJapanesePack.id);
     });
 
+    test('自定义清单移除 hi 后 fromBookLanguage("hin") 与 "hi" 一致返回 null', () {
+      final AsrModelPack legacyOmni = AsrModelPack.fromJson(
+        Map<String, Object?>.of(
+          kAsrOmnilingualPack.toJson() as Map<String, Object?>,
+        )..['languages'] = <Object>[
+            for (final AsrLanguage l in kAsrOmnilingualPack.languages)
+              if (l.tag != 'hi')
+                <String, String>{'tag': l.tag, 'nativeName': l.nativeName},
+          ],
+      );
+      asrModelRegistry = builtin.mergedWith(
+        AsrModelRegistry(<AsrModelPack>[legacyOmni]),
+      );
+      expect(AsrLanguage.fromBookLanguage('hi'), isNull);
+      expect(AsrLanguage.fromBookLanguage('hin'), isNull);
+    });
+
     test('注册表里没有的语言 → asrModelPackFor 抛出可读错误', () {
       expect(
         () => asrModelPackFor(const AsrLanguage('zz', 'zz')),

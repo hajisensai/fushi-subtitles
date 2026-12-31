@@ -77,6 +77,7 @@ List<int>? _relativeEnds(List<int>? ends, Iterable<int> idx, int base) =>
 
 final RegExp _nonSpoken = RegExp(r'[\s\p{P}\p{S}]', unicode: true);
 final RegExp _combiningMark = RegExp(r'^\p{M}', unicode: true);
+final RegExp _devanagari = RegExp(r'[\u0900-\u097F]');
 const int _devanagariHalant = 0x094D;
 
 bool _isSafeTokenBoundary(List<String> tokens, int prevIdx, int nextIdx) {
@@ -542,13 +543,16 @@ class AsrCueBuilder {
     }
     final int lo = s.length ~/ 4;
     final int hi = (s.length * 3) ~/ 4;
+    final bool preferSpace =
+        s.any((int idx) => _devanagari.hasMatch(seg.tokens[idx]));
     int bestSpaceAt = -1;
     int bestSpaceGap = -1;
     int bestSafeAt = -1;
     int bestSafeGap = -1;
     for (int k = lo; k < hi && k + 1 < s.length; k++) {
       final int gap = seg.tokenTimesMs[s[k + 1]] - seg.tokenTimesMs[s[k]];
-      final bool isSpace = _isAsciiSpaceBoundary(seg.tokens, s[k], s[k + 1]);
+      final bool isSpace =
+          preferSpace && _isAsciiSpaceBoundary(seg.tokens, s[k], s[k + 1]);
       if (isSpace ? gap <= bestSpaceGap : (bestSpaceAt >= 0 || gap <= bestSafeGap)) {
         continue;
       }

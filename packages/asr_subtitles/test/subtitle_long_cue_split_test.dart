@@ -1487,5 +1487,44 @@ void main() {
         isTrue,
       );
     });
+
+    test('非天城文长条停顿切点不会被远处的 ASCII 空格劫持，边缘停顿不误切', () {
+      const String jaText = '今日は本当に天気が良くて散歩に行ったら A B 友達に会った';
+      final List<String> jaChars =
+          jaText.runes.map(String.fromCharCode).toList(growable: false);
+      final List<int> jaStarts = <int>[];
+      int t = 0;
+      for (int i = 0; i < jaChars.length; i++) {
+        jaStarts.add(t);
+        t += i == 11 ? 1000 : 100;
+      }
+      final List<SubtitleCue> jaOut = splitLongSubtitleCue(
+        _cue(0, 9000, jaText),
+        tokenTiming: AsrCueTokenTiming(tokens: jaChars, offsetsMs: jaStarts),
+      );
+      expect(jaOut.map((SubtitleCue c) => c.text).toList(), <String>[
+        '今日は本当に天気が良くて',
+        '散歩に行ったら A B 友達に会った',
+      ]);
+
+      const String edgeText = 'あいうえおかきくけこ さしすせそたちつてと';
+      final List<String> edgeChars =
+          edgeText.runes.map(String.fromCharCode).toList(growable: false);
+      final List<int> edgeStarts = <int>[];
+      t = 0;
+      for (int i = 0; i < edgeChars.length; i++) {
+        edgeStarts.add(t);
+        t += i == 1 ? 1000 : 100;
+      }
+      final SubtitleCue edgeCue = _cue(0, 9000, edgeText);
+      expect(
+        splitLongSubtitleCue(
+          edgeCue,
+          tokenTiming:
+              AsrCueTokenTiming(tokens: edgeChars, offsetsMs: edgeStarts),
+        ),
+        <SubtitleCue>[edgeCue],
+      );
+    });
   });
 }

@@ -522,5 +522,34 @@ void main() {
       expect(cues, hasLength(1));
       expect(cues.single.text, tokens.join());
     });
+
+    test('超长无标点非天城文仍按最大停顿切开，不被小间隙空格抢占', () {
+      final List<String> tokens =
+          '今日は本当に天気が良くてA B散歩に行ったら友達に会ってずっと話していたんだ'.split('');
+      final List<int> times = <int>[];
+      int t = 0;
+      for (int i = 0; i < tokens.length; i++) {
+        if (i == 22) {
+          t += 1100;
+        } else {
+          t += 40;
+        }
+        times.add(t);
+      }
+      final AsrTranscribedSegment seg = AsrTranscribedSegment(
+        audioFileIndex: 0,
+        startMs: 0,
+        endMs: t + 1000,
+        tokens: tokens,
+        tokenTimesMs: times,
+      );
+      const AsrCueBuilder tight = AsrCueBuilder(
+        gapSplitMs: 1200,
+        maxCueMs: 1000,
+      );
+      final List<AsrCue> cues = tight.build(<AsrTranscribedSegment>[seg]);
+      expect(cues.first.text, contains('A B'));
+      expect(cues.first.text, endsWith('散歩に行ったら'));
+    });
   });
 }

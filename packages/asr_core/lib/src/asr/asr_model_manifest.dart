@@ -226,7 +226,7 @@ class AsrLanguage {
           .any((String s) => cantoneseSubtags.contains(s));
       return isCantonese ? cantonese : mandarin;
     }
-    if (primary == 'hin') return hindi;
+    if (primary == 'hin') return fromTag('hi');
     return fromTag(primary);
   }
 }
