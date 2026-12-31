@@ -410,5 +410,54 @@ void main() {
       expect(out.result.matches[1].matched, isFalse);
       expect(out.result.matchedCues, 2);
     });
+
+    test('天城文 danda (।) 与 double danda (॥) 在正文中作为句界切开', () {
+      const String hindiBook = 'नमस्ते। दुनिया॥ ठीक';
+      final String norm = AudioTextNormalizer.normalize(hindiBook);
+      final int firstEnd = AudioTextNormalizer.normalize('नमस्ते').length;
+      final int secondEnd =
+          AudioTextNormalizer.normalize('नमस्तेदुनिया').length;
+      final List<String> toks = 'नमस्तेदुनियाठीक'.split('');
+      final List<int> times = <int>[
+        for (int i = 0; i < firstEnd; i++) 100 + i * 100,
+        for (int i = firstEnd; i < secondEnd; i++) 2000 + (i - firstEnd) * 100,
+        for (int i = secondEnd; i < toks.length; i++)
+          4000 + (i - secondEnd) * 100,
+      ];
+      final CueResegmentResult out = _r.resegment(
+        sections: book(hindiBook),
+        cues: <AlignCue>[
+          _cue(0, norm, start: 0, end: 6000, times: times, tokens: toks),
+        ],
+        result: _result(<CueMatch>[_hit(0, 0, norm.length)]),
+      );
+      expect(out.stats.boundariesAdded, 2);
+      expect(out.cues.map((AlignCue c) => c.text), <String>[
+        'नमस्ते',
+        'दुनिया',
+        'ठीक',
+      ]);
+    });
+
+    test('被归一化丢弃的 ZWJ/ZWNJ 不构成软间隙，不会拆开天城文连字', () {
+      const String joinerBook = 'क्\u200Dष क्\u200Cष';
+      final CueResegmentResult out = _r.resegment(
+        sections: book(joinerBook),
+        cues: <AlignCue>[
+          _cue(0, 'क्', start: 0, end: 500, times: <int>[100, 200]),
+          _cue(1, 'ष', start: 500, end: 1000, times: <int>[100]),
+          _cue(2, 'क्', start: 1200, end: 1700, times: <int>[100, 200]),
+          _cue(3, 'ष', start: 1700, end: 2200, times: <int>[100]),
+        ],
+        result: _result(<CueMatch>[
+          _hit(0, 0, 2),
+          _hit(1, 2, 3),
+          _hit(2, 3, 5),
+          _hit(3, 5, 6),
+        ]),
+      );
+      expect(out.stats.boundariesRemoved, 2);
+      expect(out.cues.map((AlignCue c) => c.text), <String>['क्ष', 'क्ष']);
+    });
   });
 }

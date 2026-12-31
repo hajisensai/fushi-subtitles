@@ -101,4 +101,19 @@ void main() {
     expect(
         identical(AsrCueBuilder.resplitContinuousSegments(segs), segs), isTrue);
   });
+
+  test('静音切分不会切在组合符号之前或 halant (्) 之后，但空格边界可切', () {
+    final List<AsrTranscribedSegment> pseudo =
+        AsrCueBuilder.resplitContinuousSegments(<AsrTranscribedSegment>[
+      _core(
+        0,
+        12000,
+        <String>['क', '्', 'ष', 'ा', ' ', 'ह', 'ै'],
+        <int>[100, 900, 1800, 2700, 3600, 3700, 3800],
+      ),
+    ]);
+    expect(pseudo, hasLength(2));
+    expect(pseudo[0].tokens.join(), 'क्षा');
+    expect(pseudo[1].tokens.join().trim(), 'है');
+  });
 }

@@ -22,9 +22,9 @@ const String _kVadUrl =
 void main() {
   group('模型包总表', () {
     test('每种语言恰有一个通用包；transducer 包与枚举同序；id 互不相同且冻结', () {
-      // 17 种界面语言一个不少（`FushiLocalisations.localeNames` 的每一项都有
+      // 18 种界面语言一个不少（`FushiLocalisations.localeNames` 的每一项都有
       // 对应的口语模型）。
-      expect(AsrLanguage.values, hasLength(17));
+      expect(AsrLanguage.values, hasLength(18));
       for (final AsrLanguage language in AsrLanguage.values) {
         expect(
           kAsrModelPacks.where(
@@ -118,6 +118,7 @@ void main() {
       expect(asrModelPackFor(AsrLanguage.english), same(kAsrEnglishPack));
       expect(asrModelPackFor(AsrLanguage.german), same(kAsrOmnilingualPack));
       expect(asrModelPackFor(AsrLanguage.arabic), same(kAsrOmnilingualPack));
+      expect(asrModelPackFor(AsrLanguage.hindi), same(kAsrOmnilingualPack));
       for (final AsrLanguage language in AsrLanguage.values) {
         expect(asrModelPackFor(language).languages, contains(language));
       }
@@ -139,7 +140,7 @@ void main() {
       expect(kAsrOmnilingualPack.architecture, AsrModelArchitecture.ctc);
       expect(kAsrOmnilingualPack.blankToken, '<s>');
       expect(kAsrOmnilingualPack.fp32GpuMinBudgetBytes, 8 * 1024 * 1024 * 1024);
-      expect(kAsrOmnilingualPack.languages, hasLength(9));
+      expect(kAsrOmnilingualPack.languages, hasLength(10));
       expect(kAsrParakeetJapanesePack.architecture, AsrModelArchitecture.nemoCtc);
       // sherpa-onnx 导出的 NeMo 词表把 blank 放在末位（3072），名字仍是 <blk>。
       expect(kAsrParakeetJapanesePack.blankToken, '<blk>');
@@ -153,9 +154,21 @@ void main() {
       }
       expect(AsrLanguage.japanese.tag, 'ja');
       expect(AsrLanguage.english.tag, 'en');
+      expect(AsrLanguage.hindi.tag, 'hi');
+      expect(AsrLanguage.hindi.nativeName, 'हिन्दी');
+      expect(AsrLanguage.fromTag('hi'), AsrLanguage.hindi);
       expect(AsrLanguage.fromTag('zz'), isNull);
       expect(AsrLanguage.fromTag(''), isNull);
       expect(AsrLanguage.fromTag(null), isNull);
+    });
+
+    test('AsrLanguage.fromBookLanguage 识别印地语 BCP-47 与 ISO 639-3 标签', () {
+      expect(AsrLanguage.fromBookLanguage('hi'), AsrLanguage.hindi);
+      expect(AsrLanguage.fromBookLanguage('hi-IN'), AsrLanguage.hindi);
+      expect(AsrLanguage.fromBookLanguage('hi-Deva'), AsrLanguage.hindi);
+      expect(AsrLanguage.fromBookLanguage('HI_in'), AsrLanguage.hindi);
+      expect(AsrLanguage.fromBookLanguage('hin'), AsrLanguage.hindi);
+      expect(AsrLanguage.fromBookLanguage('hin-IN'), AsrLanguage.hindi);
     });
   });
 

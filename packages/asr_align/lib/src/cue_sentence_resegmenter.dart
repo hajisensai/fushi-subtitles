@@ -65,7 +65,7 @@ class CueSentenceResegmenter {
   final double maxDensityRatio;
 
   /// 正文里的句末标点（与 `AsrCueBuilder.sentenceTerminators` 同源同义）。
-  static const String sentenceTerminators = '。！？!?…‥．.';
+  static const String sentenceTerminators = '。！？!?…‥．.।॥';
 
   CueResegmentResult resegment({
     required List<EpubSection> sections,
@@ -674,7 +674,16 @@ class _SectionGaps {
         sentence =
             CueSentenceResegmenter.sentenceTerminators.contains(between[k]);
       }
-      kinds[p] = sentence ? _GapKind.sentence : _GapKind.soft;
+      bool joinerOnly = !sentence;
+      for (int k = 0; k < between.length && joinerOnly; k++) {
+        final int u = between.codeUnitAt(k);
+        joinerOnly = u == 0x200C || u == 0x200D;
+      }
+      kinds[p] = sentence
+          ? _GapKind.sentence
+          : joinerOnly
+              ? _GapKind.none
+              : _GapKind.soft;
     }
     return _SectionGaps._(norm, kinds);
   }

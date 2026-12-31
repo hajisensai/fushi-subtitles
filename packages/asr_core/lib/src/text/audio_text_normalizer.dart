@@ -32,6 +32,12 @@ class AudioTextNormalizer {
     // 全角字母数字 → ASCII（共享原语整段平移；白名单已排除全角标点段，
     // 与旧的分段平移逐码点等价）。
     int out = fullwidthAsciiToHalfwidth(cp);
+    const int devanagariZero = 0x0966;
+    const int devanagariNine = 0x096F;
+    const int asciiZero = 0x30;
+    if (out >= devanagariZero && out <= devanagariNine) {
+      out = asciiZero + (out - devanagariZero);
+    }
     if (out >= 0x41 && out <= 0x5A) {
       out += 0x20; // A-Z → a-z（含全角大写折成半角后的）
     }
@@ -73,6 +79,9 @@ class AudioTextNormalizer {
     return (c >= 0x30 && c <= 0x39) || // 0-9
         (c >= 0x41 && c <= 0x5A) || // A-Z
         (c >= 0x61 && c <= 0x7A) || // a-z
+        (c >= 0x0900 && c <= 0x0963) || // 天城文字母、组合元音符号、halant、nukta、鼻音符号
+        (c >= 0x0966 && c <= 0x096F) || // 天城文数字 ०-९
+        (c >= 0x0971 && c <= 0x097F) || // 天城文补充字母（跳过 0x0964 । / 0x0965 ॥ / 0x0970 ॰）
         c == 0x3005 ||
         c == 0x3006 ||
         c == 0x3007 || // 々〆〇

@@ -39,7 +39,8 @@
 ///   保留原型「夹紧后仍在 cue 内就留」的口径。
 library;
 
-import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
+import 'package:fushi_asr_core/asr_core.dart'
+    show AsrCueBuilder, AsrCueTokenTiming;
 
 import 'subtitle_format.dart';
 
@@ -86,7 +87,19 @@ const Set<int> _terminators = <int>{
   0x21, // !
   0x3F, // ?
   0x2026, // …
+  0x0964, // ।
+  0x0965, // ॥
 };
+
+bool _isSafeRuneCut(List<int> text, int k) =>
+    k > 0 &&
+    k < text.length &&
+    AsrCueBuilder.isSafeRuneBoundary(text[k - 1], text[k]);
+
+bool _isAsciiSpaceCut(List<int> text, int k) =>
+    k > 0 && k < text.length && (text[k] == 0x20 || text[k - 1] == 0x20);
+
+bool _isDevanagariRune(int rune) => rune >= 0x0900 && rune <= 0x097F;
 
 /// 紧随句末时并进前一句的闭合符号。
 const Set<int> _closingMarks = <int>{
@@ -103,20 +116,13 @@ const Set<int> _closingMarks = <int>{
   0x2019, // ’
 };
 
-/// 码点是否空白（与 `String.trim` 同一口径够用：ASCII 空白、全角空格、NBSP）。
-bool _isSpace(int rune) =>
-    rune == 0x20 ||
-    (rune >= 0x09 && rune <= 0x0D) ||
-    rune == 0x3000 ||
-    rune == 0xA0;
-
 int _trimmedLength(List<int> runes, int from, int to) {
   int a = from;
   int b = to;
-  while (a < b && _isSpace(runes[a])) {
+  while (a < b && AsrCueBuilder.isBoundarySpace(runes[a])) {
     a++;
   }
-  while (b > a && _isSpace(runes[b - 1])) {
+  while (b > a && AsrCueBuilder.isBoundarySpace(runes[b - 1])) {
     b--;
   }
   return b - a;
@@ -387,17 +393,48 @@ List<int> _pauseCut(
     wpos += timing.tokens[i].trim().runes.length;
   }
   if (text.length < 2) return const <int>[];
-  int k = 1;
-  int bestDist = (map[1] - wpos).abs();
-  for (int x = 2; x < text.length; x++) {
+  int k = -1;
+  int bestDist = 0x7fffffff;
+  for (int x = 1; x < text.length; x++) {
     final int d = (map[x] - wpos).abs();
-    if (d < bestDist) {
-      bestDist = d;
-      k = x;
-    }
+    if (d >= bestDist) continue;
+    if (!_isSafeRuneCut(text, x)) continue;
+    bestDist = d;
+    k = x;
   }
-  if (k < options.minPieceChars || k > text.length - options.minPieceChars) {
+  if (k < 0) return const <int>[];
+  final int minCut = options.minPieceChars;
+  final int maxCut = text.length - options.minPieceChars;
+  if (k < minCut || k > maxCut) {
     return const <int>[];
+  }
+  if (!_isAsciiSpaceCut(text, k) &&
+      (_isDevanagariRune(text[k - 1]) || _isDevanagariRune(text[k]))) {
+    int left = k;
+    while (left > 0 && text[left - 1] != 0x20) {
+      left--;
+    }
+    int right = k;
+    while (right < text.length && text[right] != 0x20) {
+      right++;
+    }
+    final int? leftCut = left > 0 &&
+            left >= minCut &&
+            left <= maxCut &&
+            _isSafeRuneCut(text, left)
+        ? left
+        : null;
+    final int? rightCut =
+        right < text.length && right >= minCut && right <= maxCut
+            ? right
+            : null;
+    if (leftCut != null && rightCut != null) {
+      k = (k - leftCut) <= (rightCut - k) ? leftCut : rightCut;
+    } else if (leftCut != null) {
+      k = leftCut;
+    } else if (rightCut != null) {
+      k = rightCut;
+    }
   }
   return <int>[k];
 }

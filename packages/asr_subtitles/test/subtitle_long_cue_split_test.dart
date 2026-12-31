@@ -1434,4 +1434,97 @@ void main() {
       'え！？ 本当？ すごい！…, ok.',
     );
   });
+
+  group('天城文长条拆分与音节安全边界', () {
+    final RegExp leadingMark = RegExp(r'^\p{M}', unicode: true);
+
+    test('danda (।) 与 double danda (॥) 作为句末切点', () {
+      final List<SubtitleCue> out = splitLongSubtitleCue(
+        _cue(0, 12000, 'नमस्ते दुनिया। यह ठीक है॥'),
+      );
+      expect(out.map((SubtitleCue c) => c.text).toList(), <String>[
+        'नमस्ते दुनिया।',
+        'यह ठीक है॥',
+      ]);
+    });
+
+    test('无句末停顿切分不劈开音节并优先在 ASCII 空格处切开', () {
+      const String text = 'यह किताब बहुत अच्छी है';
+      final List<String> chars =
+          text.runes.map(String.fromCharCode).toList(growable: false);
+      // 最长停顿故意落在 'किताब' 内部的 'त' -> 'ा'（第 6 个码点之前）。
+      final List<int> starts = <int>[];
+      int t = 0;
+      for (int i = 0; i < chars.length; i++) {
+        starts.add(t);
+        t += i == 5 ? 1000 : 120;
+      }
+      final List<SubtitleCue> out = splitLongSubtitleCue(
+        _cue(0, 9000, text),
+        tokenTiming: AsrCueTokenTiming(tokens: chars, offsetsMs: starts),
+      );
+      expect(out, hasLength(2));
+      for (final SubtitleCue c in out) {
+        expect(leadingMark.hasMatch(c.text), isFalse, reason: c.text);
+        expect(c.text.endsWith('\u094D'), isFalse, reason: c.text);
+      }
+      expect(
+        out.any((SubtitleCue c) => c.text.contains('किताब')),
+        isTrue,
+        reason: out.map((SubtitleCue c) => c.text).join(' | '),
+      );
+    });
+
+    test('调用方可配置 maxChars（默认 40 不变）', () {
+      expect(const SubtitleLongCueSplitOptions().maxChars, 40);
+      final SubtitleCue cue = _cue(0, 4000, 'नमस्ते। यह एक परीक्षण है।');
+      expect(subtitleCueNeedsSplit(cue), isFalse);
+      expect(
+        subtitleCueNeedsSplit(
+          cue,
+          options: const SubtitleLongCueSplitOptions(maxChars: 12),
+        ),
+        isTrue,
+      );
+    });
+
+    test('非天城文长条停顿切点不会被远处的 ASCII 空格劫持，边缘停顿不误切', () {
+      const String jaText = '今日は本当に天気が良くて散歩に行ったら A B 友達に会った';
+      final List<String> jaChars =
+          jaText.runes.map(String.fromCharCode).toList(growable: false);
+      final List<int> jaStarts = <int>[];
+      int t = 0;
+      for (int i = 0; i < jaChars.length; i++) {
+        jaStarts.add(t);
+        t += i == 11 ? 1000 : 100;
+      }
+      final List<SubtitleCue> jaOut = splitLongSubtitleCue(
+        _cue(0, 9000, jaText),
+        tokenTiming: AsrCueTokenTiming(tokens: jaChars, offsetsMs: jaStarts),
+      );
+      expect(jaOut.map((SubtitleCue c) => c.text).toList(), <String>[
+        '今日は本当に天気が良くて',
+        '散歩に行ったら A B 友達に会った',
+      ]);
+
+      const String edgeText = 'あいうえおかきくけこ さしすせそたちつてと';
+      final List<String> edgeChars =
+          edgeText.runes.map(String.fromCharCode).toList(growable: false);
+      final List<int> edgeStarts = <int>[];
+      t = 0;
+      for (int i = 0; i < edgeChars.length; i++) {
+        edgeStarts.add(t);
+        t += i == 1 ? 1000 : 100;
+      }
+      final SubtitleCue edgeCue = _cue(0, 9000, edgeText);
+      expect(
+        splitLongSubtitleCue(
+          edgeCue,
+          tokenTiming:
+              AsrCueTokenTiming(tokens: edgeChars, offsetsMs: edgeStarts),
+        ),
+        <SubtitleCue>[edgeCue],
+      );
+    });
+  });
 }
